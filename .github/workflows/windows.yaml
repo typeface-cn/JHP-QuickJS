@@ -43,7 +43,7 @@ jobs:
       # (CMake still degrades gracefully if the headers are absent, which is
       # what a local build without network will do.)
       - name: Fetch Apache httpd
-        run: python tools/fetch_deps.py --apache-full
+        run: python tools/fetch_deps.py --skip-quickjs --apache-full
 
       - name: Configure
         run: >
@@ -143,7 +143,16 @@ jobs:
 
       - name: Show package contents
         shell: pwsh
-        run: Get-ChildItem -Recurse dist | Select-Object FullName, Length
+        run: |
+          Get-ChildItem -Recurse dist | Select-Object FullName, Length
+          # QuickJS is statically linked into jhp8ts.dll, so its MIT notice has
+          # to be inside the zip, together with the components we actually used.
+          $stage = Get-ChildItem -Directory dist | Select-Object -First 1
+          foreach ($f in @("LICENSE-QuickJS.txt", "docs/THIRD-PARTY.md")) {
+            $p = Join-Path $stage.FullName $f
+            if (-not (Test-Path $p)) { throw "package is missing $f" }
+          }
+          Write-Host "package carries LICENSE-QuickJS.txt and docs/THIRD-PARTY.md"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

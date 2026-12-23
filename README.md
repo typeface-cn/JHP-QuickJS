@@ -85,6 +85,9 @@ python tools/fetch_quickjs.py --force              # 丢掉缓存重下
 上游若有破坏性改动，构建会在编译或 ctest 阶段直接暴露，而不是几个月后才发现。
 （0.9.10 已分别用 `v0.18.0` 与 `master` HEAD 各跑过一轮 18/18。）
 
+第三方组件的许可证与来源见 `docs/THIRD-PARTY.md`；二进制包含
+`LICENSE-QuickJS.txt`（内容取自本次构建实际使用的 QuickJS 树）。
+
 ### 交叉编译（Linux 上出 Windows 产物）
 
 没装 Windows 也能先验证一遍 PE 侧的代码：

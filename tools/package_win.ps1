@@ -32,7 +32,12 @@ if (-not $Version) {
 $bin = Join-Path $root (Join-Path $BuildDir "bin")
 if (-not (Test-Path $bin)) { throw "build output not found: $bin" }
 
-$stage = Join-Path $root (Join-Path $OutDir "jhp-$Version-win64")
+# -OutDir may be relative to the repo (CI) or an absolute path (local testing);
+# Join-Path would happily glue "/tmp/x" onto the repo root, so decide once.
+$outBase = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root $OutDir }
+if (-not (Test-Path $outBase)) { New-Item -ItemType Directory -Path $outBase -Force | Out-Null }
+
+$stage = Join-Path $outBase "jhp-$Version-win64"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $stage "ext") | Out-Null
@@ -91,6 +96,42 @@ foreach ($f in @("README.md", "LICENSE")) {
     if (Test-Path $p) { Copy-Item $p (Join-Path $stage $f) }
 }
 
+# QuickJS is compiled into jhp8ts.dll, so its MIT notice has to travel with the
+# binaries. The source tree is fetched at configure time, not committed, so read
+# its location back from the CMake cache. Never fatal: a missing notice is worth
+# a warning, not a broken release.
+try {
+    $qjsDir = $null
+    $cache = Join-Path $root (Join-Path $BuildDir "CMakeCache.txt")
+    if (Test-Path $cache) {
+        $m = Select-String -Path $cache -Pattern '^JHP_QUICKJS_DIR:PATH=(.+)$' | Select-Object -First 1
+        if ($m) { $qjsDir = $m.Matches[0].Groups[1].Value.Trim() }
+    }
+    if (-not $qjsDir) { $qjsDir = $env:JHP_QUICKJS_DIR }
+    $qjsLicense = if ($qjsDir) { Join-Path $qjsDir "LICENSE" } else { $null }
+    if ($qjsLicense -and (Test-Path $qjsLicense)) {
+        $qjsVer = "unknown"
+        $hdr = Join-Path $qjsDir "quickjs.h"
+        if (Test-Path $hdr) {
+            $nums = @()
+            foreach ($k in @("QJS_VERSION_MAJOR", "QJS_VERSION_MINOR", "QJS_VERSION_PATCH")) {
+                $mm = Select-String -Path $hdr -Pattern ("#define\s+" + $k + "\s+(\d+)") | Select-Object -First 1
+                if ($mm) { $nums += $mm.Matches[0].Groups[1].Value }
+            }
+            if ($nums.Count -eq 3) { $qjsVer = ($nums -join ".") }
+        }
+        $head = "QuickJS (quickjs-ng) $qjsVer - https://github.com/quickjs-ng/quickjs`r`n"
+        $head += "Statically linked into jhp8ts.dll and libjhp.dll.`r`n`r`n"
+        Set-Content -Path (Join-Path $stage "LICENSE-QuickJS.txt") `
+                    -Value ($head + (Get-Content $qjsLicense -Raw)) -Encoding utf8
+        Write-Host ("quickjs licence bundled (engine {0})" -f $qjsVer)
+    } else {
+        Write-Warning "QuickJS LICENSE not found (JHP_QUICKJS_DIR=$qjsDir); LICENSE-QuickJS.txt skipped"
+    }
+} catch {
+    Write-Warning ("could not bundle the QuickJS licence: " + $_)
+}
+
 # a ready-to-run demo, so "jhp.exe examples\hello.jhp" works out of the box
 Set-Content -Path (Join-Path $stage "run-demo.cmd") -Encoding ASCII -Value @"
 @echo off
@@ -106,7 +147,7 @@ rem libjhp.dll sits next to jhp8ts.dll, which is what a host sees after LoadLibr
 dir /b "%~dp0libjhp.dll" "%~dp0jhp8ts.dll"
 "@
 
-$zip = Join-Path $root (Join-Path $OutDir "jhp-$Version-win64.zip")
+$zip = Join-Path $outBase "jhp-$Version-win64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
 

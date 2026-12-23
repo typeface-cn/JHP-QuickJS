@@ -1,5 +1,18 @@
 # 变更记录
 
+## 0.9.11
+
+QuickJS 的 MIT 声明随二进制走，另加第三方组件说明
+- `tools/package_win.ps1` 从 CMake 缓存里取 `JHP_QUICKJS_DIR`，把该树的 `LICENSE`
+  连同 `QJS_VERSION_*` 拼成 `LICENSE-QuickJS.txt` 放进发布包——QuickJS 是静态链进
+  `jhp8ts.dll` 的，之前删掉 vendored 目录后这份声明就悄无声息地没了。整段包在
+  try/catch 里：找不到只告警，不会让打包失败。
+- 新增 `docs/THIRD-PARTY.md`：QuickJS（版本随构建、MIT、如何取、离线怎么给）、
+  Apache httpd（仅 Windows 编译与冒烟用，不进包）。
+- `windows.yaml` 的 “Fetch Apache httpd” 步骤加 `--skip-quickjs`，不再重复打印
+  QuickJS 的缓存命中日志。
+
+
 ## 0.9.10
 
 QuickJS 不再 vendored：每次构建从官方源取最新版
