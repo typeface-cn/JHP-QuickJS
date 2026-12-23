@@ -15,3 +15,4 @@ third_party/apache/
 *.dylib
 .DS_Store
 build-win/
+third_party/apache-dist/

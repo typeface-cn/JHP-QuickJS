@@ -3,6 +3,9 @@
 
   python tools/fetch_deps.py                 # only make sure QuickJS is here
   python tools/fetch_deps.py --apache        # also fetch httpd headers + libs
+  python tools/fetch_deps.py --apache-full   # ... and unpack the whole httpd
+                                             # tree (bin/httpd.exe) for a real
+                                             # LoadModule smoke test
   python tools/fetch_deps.py --apache --apache-zip C:\\downloads\\httpd.zip
 
 QuickJS (quickjs-ng) is vendored in the repository, so the default run is a
@@ -21,6 +24,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QUICKJS_DIR = os.path.join(ROOT, "third_party", "quickjs")
 APACHE_DIR = os.path.join(ROOT, "third_party", "apache")
+APACHE_DIST = os.path.join(ROOT, "third_party", "apache-dist")
 QUICKJS_REPO = "https://github.com/quickjs-ng/quickjs.git"
 APACHE_INDEX = "https://www.apachelounge.com/download/"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) jhp-fetch-deps/1.0"
@@ -113,13 +117,33 @@ def install_apache_zip(zip_path):
     return n_h > 0
 
 
-def ensure_apache(zip_arg):
+def install_apache_full(zip_path):
+    """Unpack the complete Apache tree, for the LoadModule smoke test."""
+    if os.path.isdir(APACHE_DIST):
+        shutil.rmtree(APACHE_DIST)
+    os.makedirs(APACHE_DIST, exist_ok=True)
+    with zipfile.ZipFile(zip_path) as z:
+        z.extractall(APACHE_DIST)
+    for name in os.listdir(APACHE_DIST):
+        cand = os.path.join(APACHE_DIST, name, "bin", "httpd.exe")
+        if os.path.isfile(cand):
+            log("apache: full tree at " + os.path.dirname(os.path.dirname(cand)))
+            return True
+    log("apache: no bin/httpd.exe inside the archive")
+    return False
+
+
+def ensure_apache(zip_arg, full=False):
     if os.path.isfile(os.path.join(APACHE_DIR, "include", "httpd.h")):
         log("apache: headers already present")
-        return True
+        if not full:
+            return True
     if zip_arg:
         if os.path.isfile(zip_arg):
-            return install_apache_zip(zip_arg)
+            ok = install_apache_zip(zip_arg)
+            if full:
+                ok = install_apache_full(zip_arg) and ok
+            return ok
         url = zip_arg
     else:
         url = find_apache_zip_url()
@@ -137,13 +161,18 @@ def ensure_apache(zip_arg):
     try:
         with open(tmp, "wb") as f:
             f.write(data)
-        return install_apache_zip(tmp)
+        ok = install_apache_zip(tmp)
+        if full:
+            ok = install_apache_full(tmp) and ok
+        return ok
     finally:
         os.unlink(tmp)
 
 
 def main():
     ap = argparse.ArgumentParser(description="fetch JHP build dependencies")
+    ap.add_argument("--apache-full", action="store_true",
+                    help="also unpack bin/httpd.exe (real LoadModule test)")
     ap.add_argument("--apache", action="store_true",
                     help="also fetch Apache httpd 2.4 headers and import libraries")
     ap.add_argument("--apache-zip", default=None,
@@ -151,8 +180,8 @@ def main():
     args = ap.parse_args()
 
     ok = ensure_quickjs()
-    if args.apache:
-        ok = ensure_apache(args.apache_zip) and ok
+    if args.apache or args.apache_full:
+        ok = ensure_apache(args.apache_zip, full=args.apache_full) and ok
     if not ok:
         log("some dependencies are missing - see the messages above")
         return 1

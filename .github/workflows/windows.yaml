@@ -40,7 +40,7 @@ jobs:
       # (CMake still degrades gracefully if the headers are absent, which is
       # what a local build without network will do.)
       - name: Fetch Apache httpd
-        run: python tools/fetch_deps.py --apache
+        run: python tools/fetch_deps.py --apache-full
 
       - name: Configure
         run: >
@@ -94,6 +94,19 @@ jobs:
           } finally {
             Stop-Process -Id $fpm.Id -Force -ErrorAction SilentlyContinue
           }
+
+      # Loading the module into a real httpd is the only thing a build cannot
+      # prove. Advisory: Apache Lounge builds need a matching VC runtime that
+      # the runner may not have, and the log says so when it does not.
+      - name: Apache module smoke test
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $root = Get-ChildItem -Directory third_party/apache-dist | Select-Object -First 1
+          $httpd = Join-Path $root.FullName "bin/httpd.exe"
+          if (-not (Test-Path $httpd)) { throw "no httpd.exe under third_party/apache-dist" }
+          python tools/apache_smoke.py --httpd $httpd --module build/bin/jhp8apache2_4.dll
+          if ($LASTEXITCODE -ne 0) { throw "httpd could not serve the templates through jhp8_module" }
 
       - name: Package
         shell: pwsh

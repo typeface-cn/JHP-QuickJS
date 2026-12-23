@@ -51,7 +51,9 @@ python tools\fetch_deps.py --apache    # 拉 Apache Lounge 的 httpd 头文件�
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DJHP_BUILD_APACHE=ON
 ```
 
-找不到 `third_party/apache/include/httpd.h` 时 CMake 只打印警告并跳过该模块，其余产物照常生成。
+找不到 `third_party/apache/include/httpd.h` 时 CMake 只打印警告并跳过该模块，其余产物照常生成
+（Linux 上会回退到系统 httpd 开发包）。`--apache-full` 会额外解出整棵 Apache 树，供
+`tools/apache_smoke.py` 做真加载。
 `fetch_deps.py` 会挑 Apache Lounge 上最新的 `httpd-2.4.x-…-Win64-VS*.zip`（站点换过
 VS 版本，脚本按版本号取最大，不写死 VS17）。
 
@@ -78,6 +80,21 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
+
+装在磁盘上的 httpd 开发包也能编出同一个模块（`lib/apache2` 或 `/usr/include/apache2`），
+不需要 Apache Lounge：
+
+```bash
+sudo apt-get install -y apache2 apache2-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DJHP_BUILD_APACHE=ON
+cmake --build build -j            # build/bin/jhp8apache2_4.so
+python3 tools/apache_smoke.py --httpd /usr/sbin/apache2 \
+        --module build/bin/jhp8apache2_4.so
+```
+
+`tools/apache_smoke.py` 写一份临时 `httpd.conf`，把模块真的 `LoadModule` 进 httpd，然后验证
+查询串、POST 表单、chunked 上传、重复 `Set-Cookie`、`http_response_code(404)` 与错误状态页。
+Windows 侧用同一脚本（CI 里是 `--apache-full` 解出的 `Apache24/bin/httpd.exe`）。
 
 ### 产物
 

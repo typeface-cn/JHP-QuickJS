@@ -1,5 +1,26 @@
 # 变更记录
 
+## 0.9.8
+
+Apache 模块第一次被真正的 httpd 加载，顺带修掉三个只有加载后才会暴露的缺陷
+- 新增 `tools/apache_smoke.py`：写一份临时 `httpd.conf`，把模块 `LoadModule` 进真
+  httpd，然后依次验证查询串、POST 表单体、自定义头、重复 `Set-Cookie`、
+  `http_response_code(404)` 带输出、以及 `500` 无输出时由 httpd 出错误页。
+  已在本机 Apache/2.4.52（Linux，mpm_event）上六项全过。
+- 修 `handler` 返回值：原先返回 `r->status`（200），而 core 把非 `OK` 的返回一律当错误，
+  于是 `ap_die(200)` 把 httpd 的错误页追加在模板输出后面。改为写完就返回 `OK`，
+  只在“什么都没输出且脚本要了错误码”时把状态交回给 core 出错误页。
+- 修响应头悬垂指针：`header()` 的值属于请求期的 JS 堆，`apr_table_set` 只存指针，
+  等 httpd 真正发头时那块内存已经释放，`Content-Type` 变成乱码并被 httpd 判为非法头。
+  现在一律 `apr_pstrdup(r->pool, …)`。
+- 修 `$_POST` 永远为空：`CONTENT_TYPE` 取自 `r->content_type`，而 2.4 里那是响应用的槽位，
+  请求头在 `r->headers_in`。改读请求头，同时用请求头里的 `Content-Length`。
+- 多值请求头（`Accept`、`X-Forwarded-For` 等）按 CGI 规则用 `", "` 合并，不再只留最后一个。
+- `CMakeLists.txt`：非 Windows 且没有 `third_party/apache/include` 时，回退到系统
+  httpd 开发包（`/usr/include/apache2` + `apr-1.0`），Linux 上也能直接构建该模块。
+- `tools/fetch_deps.py --apache-full`：解出整棵 Apache 树（含 `bin/httpd.exe`），
+  供 CI 做真加载；`windows.yaml` 增加 “Apache module smoke test”（不阻塞打包）。
+
 ## 0.9.7
 
 只加验证，不改运行时代码

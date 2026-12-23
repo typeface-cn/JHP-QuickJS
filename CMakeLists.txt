@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.7 LANGUAGES C)
+project(jhp VERSION 0.9.8 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -184,10 +184,32 @@ endif()
 if(JHP_BUILD_APACHE)
     set(JHP_APACHE_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/apache/include"
         CACHE PATH "Apache httpd include directory")
+    if(NOT EXISTS "${JHP_APACHE_INCLUDE_DIR}/httpd.h" AND NOT WIN32)
+        # Linux/macOS: fall back to the installed httpd dev package so the
+        # module can be built (and loaded by a real httpd) without the
+        # Apache Lounge download.
+        foreach(cand /usr/include/apache2 /usr/local/include/apache2
+                     /usr/include/httpd /opt/homebrew/include/httpd)
+            if(EXISTS "${cand}/httpd.h")
+                set(JHP_APACHE_INCLUDE_DIR "${cand}")
+                break()
+            endif()
+        endforeach()
+        foreach(cand /usr/include/apr-1.0 /usr/include/apr-1
+                     /usr/local/include/apr-1.0)
+            if(EXISTS "${cand}/apr.h" AND NOT exists_apr_done)
+                set(exists_apr_done TRUE)
+                set(JHP_APR_INCLUDE_DIR "${cand}")
+            endif()
+        endforeach()
+    endif()
     if(EXISTS "${JHP_APACHE_INCLUDE_DIR}/httpd.h")
         add_library(jhp8apache2_4 MODULE src/sapi/apache2handler/jhp_apache.c)
         target_link_libraries(jhp8apache2_4 PRIVATE jhp_shared)
         target_include_directories(jhp8apache2_4 PRIVATE ${JHP_APACHE_INCLUDE_DIR})
+        if(JHP_APR_INCLUDE_DIR)
+            target_include_directories(jhp8apache2_4 PRIVATE ${JHP_APR_INCLUDE_DIR})
+        endif()
         # Apache Lounge ships the APR headers in include/apr-1 (or apr-1.0)
         foreach(sub apr-1 apr-1.0 aprutil-1)
             if(IS_DIRECTORY "${JHP_APACHE_INCLUDE_DIR}/${sub}")
