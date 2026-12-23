@@ -1,0 +1,94 @@
+# ---------------------------------------------------------------------------
+# Builds the Windows binaries and attaches them to a GitHub release.
+#
+#   push / PR      -> build + ctest + upload the zip as an artifact
+#   tag v*         -> also publish the zip as a release asset
+# ---------------------------------------------------------------------------
+name: windows
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  JHP_BUILD_TYPE: Release
+
+jobs:
+  build-windows:
+    name: windows-x64 (MSVC)
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # QuickJS is vendored; this only clones it when the tree is missing.
+      - name: Fetch dependencies
+        run: python tools/fetch_deps.py
+
+      # Apache httpd headers + import libraries are optional: when they are
+      # missing CMake just skips jhp8apache2_4.dll.
+      - name: Fetch Apache httpd (optional)
+        continue-on-error: true
+        run: python tools/fetch_deps.py --apache
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -G "Visual Studio 17 2022" -A x64
+          -DJHP_BUILD_APACHE=ON
+          -DJHP_BUILD_TESTS=ON
+          -DCMAKE_BUILD_TYPE=${{ env.JHP_BUILD_TYPE }}
+
+      - name: Build
+        run: cmake --build build --config ${{ env.JHP_BUILD_TYPE }} --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C ${{ env.JHP_BUILD_TYPE }} --output-on-failure
+
+      # ctest already loads libjhp through embed_host; make the artifacts that a
+      # host needs explicit, so a broken embed build fails the run loudly.
+      - name: Verify embedding ABI
+        shell: pwsh
+        run: |
+          $dll = Join-Path $PWD "build/bin/libjhp.dll"
+          $imp = Join-Path $PWD "build/lib/libjhp.lib"
+          if (-not (Test-Path $dll)) { throw "libjhp.dll was not built" }
+          if (-not (Test-Path $imp)) { throw "libjhp.lib was not built" }
+          if (-not (Test-Path (Join-Path $PWD "build/bin/jhp8ts.dll"))) { throw "jhp8ts.dll was not built" }
+          Write-Host "libjhp.dll + jhp8ts.dll + libjhp.lib present"
+
+      - name: Package
+        shell: pwsh
+        run: >
+          pwsh -File tools/package_win.ps1
+          -BuildDir build
+          -Config ${{ env.JHP_BUILD_TYPE }}
+          -OutDir dist
+
+      - name: Show package contents
+        shell: pwsh
+        run: Get-ChildItem -Recurse dist | Select-Object FullName, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jhp-windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true

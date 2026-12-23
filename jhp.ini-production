@@ -1,0 +1,66 @@
+; ---------------------------------------------------------------------------
+; jhp.ini-production - recommended settings for a public server
+;
+; JHP looks for jhp.ini in (in this order):
+;   the path given to jhp_startup() (jhp-cgi --ini, jhp-fpm -c)
+;   %JHP_INI% / $JHP_INI
+;   the directory of the executable
+;   the current working directory
+; ---------------------------------------------------------------------------
+
+[jhp]
+engine = "quickjs"
+
+; where jhp_*.dll live, relative to the executable or absolute
+extension_dir = "ext"
+
+; ";" separated list inside one value, resolved like PHP's include_path
+include_path = ".;ext;includes"
+
+; document root; empty means "use the directory of the script"
+doc_root =
+
+; errors
+error_reporting = "E_ALL & ~E_NOTICE"
+display_errors = Off
+html_errors = Off
+log_errors = On
+error_log = "logs/jhp_errors.log"
+debug = Off
+
+; limits
+max_execution_time = 30
+memory_limit = 128M
+
+; output
+default_charset = "UTF-8"
+default_mimetype = "text/html"
+output_buffering = 4096
+
+; hide the build string from X-JHP-Version style headers
+expose_jhp = Off
+
+; template compiler: keep the cache, recompile when the mtime changes
+template.cache = On
+compile.check_mtime = On
+
+; sessions
+session.name = "JHPSESSID"
+session.save_path = "sessions"
+session.gc_maxlifetime = 1440
+session.cookie_lifetime = 0
+session.auto_start = Off
+
+date.timezone = "Asia/Shanghai"
+
+cgi.fix_pathinfo = On
+
+; jhp_apcu: size of the shared memory segment ("4M", "512K" or plain bytes)
+apcu.shm_size = "32M"
+
+; ---------------------------------------------------------------------------
+; extensions - the order matters, they are initialised in this order
+; ---------------------------------------------------------------------------
+extension = jhp_mbstring
+extension = jhp_apcu
+

@@ -1,0 +1,6 @@
+<?js
+if (1) echo "ab", "\n";
+if (0) echo "no"; else echo "else-ok\n";
+for (var k = 0; k < 2; k++) echo "k", k, "\n";
+echo "echo_if OK\n";
+js?>

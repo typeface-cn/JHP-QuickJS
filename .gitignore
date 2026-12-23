@@ -1,0 +1,16 @@
+build/
+dist/
+logs/
+sessions/
+third_party/apache/
+*.o
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+*.so
+*.dylib
+.DS_Store

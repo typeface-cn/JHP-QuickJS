@@ -1,0 +1,54 @@
+# ---------------------------------------------------------------------------
+# nginx + jhp-fpm
+#
+#   jhp-fpm -l 127.0.0.1:9000 -c C:\jhp\jhp.ini
+#   nginx -c C:\jhp\sapi\nginx\nginx.conf
+# ---------------------------------------------------------------------------
+worker_processes  2;
+
+events {
+    worker_connections  1024;
+}
+
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+
+    sendfile        on;
+    keepalive_timeout  65;
+
+    upstream jhp_backend {
+        server 127.0.0.1:9000;
+    }
+
+    server {
+        listen       8080;
+        server_name  localhost;
+
+        root   html;
+        index  index.jhp index.html;
+
+        location / {
+            try_files $uri $uri/ /index.jhp?$query_string;
+        }
+
+        location ~ \.jhp$ {
+            include        fastcgi_params;
+            fastcgi_pass   jhp_backend;
+            fastcgi_index  index.jhp;
+
+            # the two parameters JHP needs; everything else comes from
+            # fastcgi_params
+            fastcgi_param  SCRIPT_FILENAME  $document_root$fastcgi_script_name;
+            fastcgi_param  SCRIPT_NAME      $fastcgi_script_name;
+
+            # timeouts must be larger than jhp.max_execution_time
+            fastcgi_read_timeout 60s;
+        }
+
+        # never serve templates as static files
+        location ~ \.(jhp|inc)$ {
+            deny all;
+        }
+    }
+}

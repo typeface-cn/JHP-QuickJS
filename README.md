@@ -1,0 +1,218 @@
+# JHP — JavaScript Hypertext Preprocessor
+
+JHP 是一个 **PHP 风格的模板/脚本运行时**：模板里用 `<?js ... js?>` 包裹代码，语言是 JavaScript，
+引擎是 [QuickJS](https://github.com/quickjs-ng/quickjs)。对外形态刻意对齐 PHP：
+`jhp.exe` + `jhp8ts.dll` 的「薄前端 + 共享运行时」拆分，`jhp-cgi.exe`、`jhp-fpm.exe`、
+`jhpdbg.exe`、`jhp8apache2_4.dll`，以及 `ext\jhp_*.dll` 形式的扩展。
+
+```jhp
+<?js
+var who = isset($_GET.who) ? $_GET.who : "world";
+js?>
+<h1>Hello, <?= htmlspecialchars(who) ?></h1>
+<?js
+echo "<p>现在是 " + date("Y-m-d H:i:s") + "</p>";
+js?>
+```
+
+## 特性
+
+- **三种运行方式**：CLI、CGI、FastCGI（JHP-FPM），以及 Apache 2.4 模块（`mod_jhp` 等价物）。
+- **薄前端 + 共享运行时**：所有 exe 只 `import` 一个 `jhp8ts.dll`，运行时只有一份，
+  和 `php.exe` + `php7.dll` 的结构一致。
+- **PHP 风格标准库**：字符串、数组、JSON、正则、文件、日期、HTTP、session、hash、数学/进制、
+  常量（`define`/`defined`/`constant`）等 240+ 个函数在 `src/js/jhp_prelude.js` 里用 JS 实现，
+  命名与语义对齐 PHP 手册（含 `serialize`/`unserialize`、`is_uploaded_file`/`move_uploaded_file`、
+  `hash`/`hash_hmac` 的 md5/sha1/sha256）。
+- **扩展机制**：`ext\jhp_apcu.dll`（共享内存缓存）、`ext\jhp_mbstring.dll`（UTF-8 字符串）、
+  `ext\jhp_demo.dll`（示例）。一个 DLL 导出一个 `jhp_module_entry()` 即可，和 PHP 的 `get_module()` 同构。
+- **模板编译缓存**：按 `path + mtime` 缓存编译结果，并记录每个被内联 include 的 mtime，
+  任一依赖改动即失效；错误行号映射回模板行号。
+- **PHP 风格的 include**：字面量路径（以及 `__DIR__ + '/x.jhp'` 这类常量表达式）在编译期内联并共享作用域，
+  `__FILE__` / `__DIR__` / `__LINE__` 在编译期替换，`include_once` / `require_once` 只执行一次。
+- **零外部依赖**：QuickJS 源码已 vendored 在 `third_party/quickjs`，Windows 上只需要 MSVC + CMake。
+
+## 构建
+
+### Windows（MSVC 2022）
+
+```powershell
+python tools\fetch_deps.py            # QuickJS 已在仓库里时是空操作
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+pwsh -File tools\package_win.ps1 -BuildDir build -Config Release
+```
+
+要连 Apache 模块一起编：
+
+```powershell
+python tools\fetch_deps.py --apache    # 拉 Apache Lounge 的 httpd 头文件与 .lib
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DJHP_BUILD_APACHE=ON
+```
+
+找不到 `third_party/apache/include/httpd.h` 时 CMake 只打印警告并跳过该模块，其余产物照常生成。
+
+### Linux / macOS
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+### 产物
+
+| 文件 | 说明 |
+| --- | --- |
+| `jhp.exe` | 命令行解释器（`jhp -f a.jhp`、`jhp -r 'echo 1;'`、`-l` 语法检查、`-m` 模块列表） |
+| `jhp-win.exe` | GUI 子系统版本，用于双击运行、无控制台场景 |
+| `jhp-cgi.exe` | CGI/FastCGI 前端，给 Apache `mod_cgi`、IIS 等使用 |
+| `jhp-fpm.exe` | FastCGI 进程管理器，nginx 用 `fastcgi_pass` 对接 |
+| `jhpdbg.exe` | 交互式 REPL（`:info`、`:modules`、`:quit`） |
+| `jhp8ts.dll` | 共享运行时（线程安全版；`-DJHP_THREAD_SAFE=OFF` 时为 `jhp8.dll`） |
+| `jhp8apache2_4.dll` | Apache 2.4 模块 |
+| `libjhp.dll` | 嵌入用共享库（FrankenJHP 等宿主 `dlopen` 它） |
+| `libjhp.lib` / `include\*.h` | 嵌入库的导入库与头文件（`dist\lib`、`dist\include`） |
+| `ext\jhp_*.dll` | 扩展 |
+
+## 运行
+
+```bash
+# CLI
+jhp examples/hello.jhp
+jhp -r 'echo "hello";'
+jhp -l examples/hello.jhp
+
+# CGI
+jhp-cgi -f examples/hello.jhp
+
+# FPM（默认 127.0.0.1:9000，2 个 worker）
+jhp-fpm -l 127.0.0.1:9000 -c jhp.ini
+```
+
+nginx 与 Apache 的配置样例在 `sapi/nginx/nginx.conf.example`、`sapi/apache/httpd.conf.example`。
+
+## 嵌入（libjhp）
+
+`libjhp.dll` / `libjhp.so` 把整个运行时包成一个 C ABI，宿主进程（FrankenJHP、自己的服务、
+测试程序）用 `dlopen`/`LoadLibrary` 加载后直接在**本进程**里执行模板，没有子进程、没有 FastCGI。
+头文件是 `include/libjhp.h`，6 个导出函数：
+
+| 函数 | 说明 |
+| --- | --- |
+| `jhp_engine_new(options_json, err, err_size)` | 每个工作线程建一个引擎 |
+| `jhp_engine_exec(engine, request_json, &result)` | 处理一个请求 |
+| `jhp_result_free(&result)` | 释放一次响应 |
+| `jhp_engine_free(engine)` | 线程退休时释放 |
+| `jhp_engine_ready(engine)` | 启动是否成功 |
+| `jhp_engine_version()` | 版本字符串 |
+
+`options_json` 支持 `root`、`ini`、`appRoot`、`values`（ini 覆盖，可写 `memory_limit` 等）；
+给了 `appRoot` 时会顺带把 `<appRoot>/ext` 设为 `extension_dir`。
+
+`request_json` 的字段与 CGI 变量一一对应（`method`、`uri`、`query`、`scriptFilename`、
+`scriptName`、`pathInfo`、`headers`、`body`(base64)、`protocol`、`serverName`、`serverPort`、
+`remoteAddr`、`https`、`serverSoftware`）。成功时 `result.body` 是 JSON envelope：
+
+```json
+{"status":200,"headers":"Content-Type: text/html; charset=UTF-8\r\n","body":"PGh0bWw+"}
+```
+
+响应体用 base64，二进制输出与任意头值都能安全穿过 C 边界。
+
+线程模型：引擎与线程绑定（运行时是 TLS 的一个 QuickJS runtime），`jhp_engine_free` 会回收本线程
+的 runtime；多个 worker 各自独立，编译缓存与 APCu 共享段有锁。
+
+FrankenJHP 用法：`go build -tags jhp_embed`，把 `libjhp.dll` 与 `jhp8ts.dll` 放在同一目录
+（它的加载器会在 `LoadLibraryA` 报 126 后用 `LOAD_WITH_ALTERED_SEARCH_PATH` 重试），
+`appRoot` 指向带 `ext\` 的目录即可。
+
+## 模板语法
+
+| 写法 | 含义 |
+| --- | --- |
+| `<?js ... js?>` | 代码块，多块共享同一函数作用域 |
+| `<?js= expr js?>` / `<?= expr ?>` | 输出表达式的值（等价 `echo expr`） |
+| `<?xml ...?>` | 不是 js 开头的标签原样输出 |
+
+代码块里可以直接写 PHP 风格的 `echo expr;`、`print expr;`、`exit;`、`die;`，
+编译器会补成函数调用；也可以直接用 `echo(...)`、`exit(1)`。
+
+字面量路径的 `include`/`require`（含 `_once`）在**编译期**内联，因此被包含文件与主文件共享作用域；
+动态路径走运行时 `__jhp.include`。
+
+## 扩展开发
+
+```c
+#include "jhp_ext.h"
+
+static JSValue hello(jhp_args *a)
+{
+    return jhp_ret_string(a, "hello from an extension");
+}
+
+static const jhp_function_entry my_functions[] = {
+    { "my_hello", hello, 0 },
+    { NULL, NULL, 0 }
+};
+
+static jhp_module my_module = {
+    JHP_MODULE_ABI, "jhp_my", "1.0.0",
+    NULL, NULL, NULL, NULL, my_functions, { 0 }
+};
+
+JHP_EXT_ENTRY(my_module)
+```
+
+编译成 `ext/jhp_my.dll`，在 `jhp.ini` 里写 `extension = jhp_my` 即可。
+参数用 `jhp_arg_string/int/double/bool`，返回用 `jhp_ret_*`；`jhp_module` 还提供
+`module_startup` / `request_startup` / `request_shutdown` / `module_shutdown` 四个钩子。
+
+## 配置
+
+`jhp.ini` 的查找顺序：命令行 `-c` 指定的路径 → 环境变量 `JHP_INI` → 当前目录的 `jhp.ini`。
+完整清单见 `jhp.ini-production`，常用的：
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `extension_dir` | `ext` | 扩展 DLL 目录 |
+| `include_path` | `.` | `include` 查找路径，`;` 分隔 |
+| `max_execution_time` | `30` | 秒，0 表示不限制；靠 QuickJS 中断回调实现 |
+| `display_errors` / `log_errors` / `error_log` | `On/On/空` | 错误展示与落盘 |
+| `template.cache` / `compile.check_mtime` | `On/On` | 编译缓存 |
+| `session.save_path` | 空（用临时目录） | 文件型 session |
+| `apcu.shm_size` | `2M` | 共享内存段大小 |
+
+## 与 PHP 的对应关系
+
+见 `docs/COMPAT.md`，那里有逐项对照表（`$_GET`/`$_POST`/`$_FILES`/`$_SERVER`、`ob_*`、
+`session_*`、`header()`、`preg_*`、`json_*`、`md5/sha1/hash_hmac`、`date/strtotime` 等）。
+
+## 目录结构
+
+```
+include/            公开头文件（jhp.h / jhp_ext.h / jhp_export.h）
+src/core/           引擎、编译器、请求、标准库的 C 部分
+src/js/             prelude：约 1000 行 JS 标准库
+src/sapi/cli|cgi|fpm|apache2handler   各前端
+ext/                apcu / mbstring / demo
+third_party/quickjs QuickJS 源码（vendored）
+tools/              embed.py（打包 prelude）、fetch_deps.py、package_win.ps1
+tests/cases/        ctest 用例
+.github/workflows/windows.yaml  Windows 自动构建 + 打包 + 发布
+```
+
+## 已知限制
+
+- 只实现 UTF-8；`mbstring` 扩展的非 UTF-8 编码转换不在范围内。
+- 没有 JIT；QuickJS 解释执行，性能量级接近 PHP 7 的解释器。
+- 对象/数组在 C 扩展里以 QuickJS 值传递，扩展 ABI 只有标量与字符串访问器。
+- Apache 模块需要 httpd 2.4 的头文件；CI 里通过 Apache Lounge 获取，拿不到时该 DLL 不产出。
+- Apache（多线程）与 Windows 版 jhp-fpm 下不切换进程工作目录：相对路径按脚本所在目录解析
+  （虚拟 cwd），`getcwd()` 返回脚本目录；只有 CLI / CGI 会真正 `chdir`。
+- `ini_set()` 在启动后只影响**当前线程**（FPM/嵌入的每个 worker 各自一份），与 PHP 的“只作用于当前请求”语义一致；启动前调用则是进程级的，宿主可用来指定 `extension_dir`。
+
+## 许可
+
+MIT。

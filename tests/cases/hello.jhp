@@ -1,0 +1,4 @@
+<?js
+var name = "JHP";
+echo "Hello, " + name;
+js?>

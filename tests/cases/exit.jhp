@@ -1,0 +1,5 @@
+<?js
+echo "exiting";
+exit(0);
+echo " never printed";
+js?>

@@ -1,0 +1,383 @@
+cmake_minimum_required(VERSION 3.20)
+project(jhp VERSION 0.9.4 LANGUAGES C)
+
+# ---------------------------------------------------------------------------
+# layout / options
+# ---------------------------------------------------------------------------
+set(JHP_QUICKJS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/quickjs"
+    CACHE PATH "Path to a QuickJS (quickjs-ng) source tree")
+
+if(WIN32)
+    set(_jhp_apache_default ON)
+else()
+    set(_jhp_apache_default OFF)
+endif()
+
+option(JHP_THREAD_SAFE       "Build the thread safe runtime (jhp8ts / jhp8nts)" ON)
+option(JHP_BUILD_APACHE     "Build sapi/apache2handler/jhp8apache2_4.dll" ${_jhp_apache_default})
+option(JHP_BUILD_CGI        "Build jhp-cgi.exe" ON)
+option(JHP_BUILD_FPM        "Build jhp-fpm.exe" ON)
+option(JHP_BUILD_DEBUGGER   "Build jhpdbg.exe" ON)
+option(JHP_BUILD_EXTENSIONS "Build the bundled extensions in ext/" ON)
+option(JHP_BUILD_EMBED      "Build libjhp (embedding ABI for FrankenJHP and other hosts)" ON)
+option(JHP_BUILD_TESTS      "Register the ctest smoke tests" ON)
+option(JHP_INSTALL          "Generate install rules" ON)
+
+if(JHP_THREAD_SAFE)
+    set(JHP_LIB_NAME "jhp8ts")
+    set(JHP_ZTS_DEFINE JHP_THREAD_SAFE)
+else()
+    set(JHP_LIB_NAME "jhp8")
+    set(JHP_ZTS_DEFINE JHP_NTS)
+endif()
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+message(STATUS "JHP ${PROJECT_VERSION} - runtime ${JHP_LIB_NAME}, thread safe=${JHP_THREAD_SAFE}")
+
+# ---------------------------------------------------------------------------
+# QuickJS
+# ---------------------------------------------------------------------------
+if(NOT EXISTS "${JHP_QUICKJS_DIR}/quickjs.c")
+    message(FATAL_ERROR
+        "QuickJS sources not found in ${JHP_QUICKJS_DIR}.\n"
+        "Run: python tools/fetch_deps.py")
+endif()
+
+add_library(jhp_quickjs STATIC
+    ${JHP_QUICKJS_DIR}/quickjs.c
+    ${JHP_QUICKJS_DIR}/libregexp.c
+    ${JHP_QUICKJS_DIR}/libunicode.c
+    ${JHP_QUICKJS_DIR}/dtoa.c)
+target_include_directories(jhp_quickjs PUBLIC ${JHP_QUICKJS_DIR})
+if(WIN32)
+    # BUILDING_QJS_SHARED makes QuickJS mark its API __declspec(dllexport) in
+    # quickjs.h, so the whole JS_* surface is exported by jhp8ts.dll.  Without
+    # it ext\jhp_*.dll could not resolve JS_NewString & co. at link time.
+    target_compile_definitions(jhp_quickjs PUBLIC
+        BUILDING_QJS_SHARED WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601 _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_definitions(jhp_quickjs PRIVATE _GNU_SOURCE)
+    target_link_libraries(jhp_quickjs PUBLIC m ${CMAKE_DL_LIBS})
+    find_package(Threads REQUIRED)
+    target_link_libraries(jhp_quickjs PUBLIC Threads::Threads)
+endif()
+set_target_properties(jhp_quickjs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# ---------------------------------------------------------------------------
+# embedded JS prelude
+# ---------------------------------------------------------------------------
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+set(JHP_GEN_DIR "${CMAKE_BINARY_DIR}/generated")
+set(JHP_PRELUDE_H "${JHP_GEN_DIR}/jhp_prelude.h")
+add_custom_command(
+    OUTPUT ${JHP_PRELUDE_H}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${JHP_GEN_DIR}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/js/jhp_prelude.js ${JHP_PRELUDE_H} jhp_prelude_js
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/js/jhp_prelude.js
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed.py
+    COMMENT "Embedding src/js/jhp_prelude.js")
+add_custom_target(jhp_prelude DEPENDS ${JHP_PRELUDE_H})
+
+# ---------------------------------------------------------------------------
+# the runtime: jhp8ts.dll / libjhp8ts.so
+# ---------------------------------------------------------------------------
+set(JHP_CORE_SOURCES
+    src/core/jhp_buf.c
+    src/core/jhp_table.c
+    src/core/jhp_util.c
+    src/core/jhp_ini.c
+    src/core/jhp_engine.c
+    src/core/jhp_compile.c
+    src/core/jhp_request.c
+    src/core/jhp_builtins.c
+    src/core/jhp_std_fs.c
+    src/core/jhp_std_os.c
+    src/core/jhp_std_hash.c
+    src/core/jhp_std_http.c
+    src/core/jhp_ext_api.c)
+
+add_library(jhp_runtime SHARED ${JHP_CORE_SOURCES} ${JHP_PRELUDE_H})
+add_dependencies(jhp_runtime jhp_prelude)
+set_target_properties(jhp_runtime PROPERTIES
+    OUTPUT_NAME "${JHP_LIB_NAME}"
+    DEFINE_SYMBOL "JHP_BUILD_SHARED"
+    POSITION_INDEPENDENT_CODE ON
+    C_VISIBILITY_PRESET hidden)
+target_compile_definitions(jhp_runtime PRIVATE
+    JHP_BUILD_SHARED ${JHP_ZTS_DEFINE} _CRT_SECURE_NO_WARNINGS)
+target_include_directories(jhp_runtime
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${JHP_GEN_DIR})
+target_link_libraries(jhp_runtime PRIVATE jhp_quickjs)
+if(WIN32)
+    target_link_libraries(jhp_runtime PRIVATE bcrypt)
+    set_target_properties(jhp_runtime PROPERTIES OUTPUT_NAME "${JHP_LIB_NAME}")
+endif()
+
+# consumers of the shared runtime
+add_library(jhp_shared INTERFACE)
+target_link_libraries(jhp_shared INTERFACE jhp_runtime)
+target_compile_definitions(jhp_shared INTERFACE JHP_USE_SHARED)
+if(WIN32)
+    # extensions import the JS API from jhp8ts.dll
+    target_compile_definitions(jhp_shared INTERFACE USING_QJS_SHARED)
+endif()
+target_include_directories(jhp_shared INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+    ${JHP_QUICKJS_DIR})
+
+# ---------------------------------------------------------------------------
+# SAPI front-ends
+# ---------------------------------------------------------------------------
+set(JHP_TARGETS "")
+
+add_executable(jhp src/sapi/cli/jhp_cli.c)
+target_link_libraries(jhp PRIVATE jhp_shared)
+set_target_properties(jhp PROPERTIES OUTPUT_NAME "jhp")
+list(APPEND JHP_TARGETS jhp)
+
+if(WIN32)
+    add_executable(jhp-win src/sapi/cli/jhp_cli.c)
+    target_link_libraries(jhp-win PRIVATE jhp_shared)
+    target_compile_definitions(jhp-win PRIVATE JHP_CLI_GUI=1)
+    set_target_properties(jhp-win PROPERTIES OUTPUT_NAME "jhp-win" WIN32_EXECUTABLE TRUE)
+    list(APPEND JHP_TARGETS jhp-win)
+endif()
+
+if(JHP_BUILD_DEBUGGER)
+    add_executable(jhpdbg src/sapi/cli/jhp_cli.c)
+    target_link_libraries(jhpdbg PRIVATE jhp_shared)
+    target_compile_definitions(jhpdbg PRIVATE JHP_CLI_DEBUGGER=1)
+    set_target_properties(jhpdbg PROPERTIES OUTPUT_NAME "jhpdbg")
+    list(APPEND JHP_TARGETS jhpdbg)
+endif()
+
+if(JHP_BUILD_CGI)
+    add_executable(jhp-cgi src/sapi/cgi/jhp_cgi.c)
+    target_link_libraries(jhp-cgi PRIVATE jhp_shared)
+    set_target_properties(jhp-cgi PROPERTIES OUTPUT_NAME "jhp-cgi")
+    list(APPEND JHP_TARGETS jhp-cgi)
+endif()
+
+if(JHP_BUILD_FPM)
+    add_executable(jhp-fpm src/sapi/fpm/jhp_fpm.c)
+    target_link_libraries(jhp-fpm PRIVATE jhp_shared)
+    if(WIN32)
+        target_link_libraries(jhp-fpm PRIVATE ws2_32)
+    endif()
+    set_target_properties(jhp-fpm PROPERTIES OUTPUT_NAME "jhp-fpm")
+    list(APPEND JHP_TARGETS jhp-fpm)
+endif()
+
+if(JHP_BUILD_APACHE)
+    set(JHP_APACHE_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/apache/include"
+        CACHE PATH "Apache httpd include directory")
+    if(EXISTS "${JHP_APACHE_INCLUDE_DIR}/httpd.h")
+        add_library(jhp8apache2_4 MODULE src/sapi/apache2handler/jhp_apache.c)
+        target_link_libraries(jhp8apache2_4 PRIVATE jhp_shared)
+        target_include_directories(jhp8apache2_4 PRIVATE ${JHP_APACHE_INCLUDE_DIR})
+        # Apache Lounge ships the APR headers in include/apr-1 (or apr-1.0)
+        foreach(sub apr-1 apr-1.0 aprutil-1)
+            if(IS_DIRECTORY "${JHP_APACHE_INCLUDE_DIR}/${sub}")
+                target_include_directories(jhp8apache2_4 PRIVATE
+                    "${JHP_APACHE_INCLUDE_DIR}/${sub}")
+            endif()
+        endforeach()
+        if(WIN32)
+            set(JHP_APACHE_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/apache/lib"
+                CACHE PATH "Apache httpd lib directory")
+            target_link_directories(jhp8apache2_4 PRIVATE ${JHP_APACHE_LIB_DIR})
+            target_link_libraries(jhp8apache2_4 PRIVATE libhttpd)
+            foreach(ap libapr-1 libaprutil-1)
+                if(EXISTS "${JHP_APACHE_LIB_DIR}/${ap}.lib")
+                    target_link_libraries(jhp8apache2_4 PRIVATE ${ap})
+                endif()
+            endforeach()
+        endif()
+        set_target_properties(jhp8apache2_4 PROPERTIES
+            PREFIX "" OUTPUT_NAME "jhp8apache2_4")
+        list(APPEND JHP_TARGETS jhp8apache2_4)
+    else()
+        message(WARNING "Apache headers not found in ${JHP_APACHE_INCLUDE_DIR}; "
+                        "jhp8apache2_4 will not be built (run tools/fetch_deps.py --apache)")
+    endif()
+endif()
+
+if(JHP_BUILD_EMBED)
+    # libjhp.dll / libjhp.so - the embedding ABI used by FrankenJHP.  This is
+    # the shared runtime plus a thin SAPI that captures headers/body, so the
+    # host gets a stable C ABI and only has to dlopen one file.
+    add_library(libjhp SHARED src/sapi/embed/jhp_embed.c)
+    target_link_libraries(libjhp PRIVATE jhp_shared)
+    target_compile_definitions(libjhp PRIVATE JHP_EMBED_BUILD)
+    target_include_directories(libjhp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    set_target_properties(libjhp PROPERTIES
+        OUTPUT_NAME "libjhp"
+        PREFIX ""
+        DEFINE_SYMBOL "JHP_EMBED_BUILD"
+        C_VISIBILITY_PRESET hidden
+        POSITION_INDEPENDENT_CODE ON)
+    list(APPEND JHP_TARGETS libjhp)
+endif()
+
+# Everything lands in bin/ next to the runtime, like a PHP zip build: the
+# loader then finds jhp8ts.dll / libjhp8ts.so and ext/ without a PATH entry.
+foreach(t ${JHP_TARGETS})
+    set_target_properties(${t} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin")
+endforeach()
+if(TARGET libjhp)
+    set_target_properties(libjhp PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+        LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+        LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin"
+        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+        ARCHIVE_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/lib"
+        ARCHIVE_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/lib")
+endif()
+
+set_target_properties(jhp_runtime PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+    LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+    ARCHIVE_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/lib"
+    ARCHIVE_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/lib")
+if(NOT WIN32)
+    set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+    foreach(t ${JHP_TARGETS})
+        set_target_properties(${t} PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+    endforeach()
+    set_target_properties(jhp_runtime PROPERTIES BUILD_RPATH "$ORIGIN")
+    if(TARGET libjhp)
+        set_target_properties(libjhp PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+    endif()
+    set_target_properties(jhp_runtime PROPERTIES INSTALL_RPATH "$ORIGIN")
+endif()
+
+# ---------------------------------------------------------------------------
+# bundled extensions
+# ---------------------------------------------------------------------------
+if(JHP_BUILD_EXTENSIONS)
+    add_subdirectory(ext)
+endif()
+
+# ---------------------------------------------------------------------------
+# install / tests
+# ---------------------------------------------------------------------------
+if(JHP_INSTALL)
+    install(TARGETS jhp RUNTIME DESTINATION .)
+    install(TARGETS jhp_runtime
+            RUNTIME DESTINATION . LIBRARY DESTINATION . ARCHIVE DESTINATION lib)
+    foreach(t jhp-cgi jhp-fpm jhpdbg jhp-win jhp8apache2_4)
+        if(TARGET ${t})
+            install(TARGETS ${t} RUNTIME DESTINATION . LIBRARY DESTINATION .)
+        endif()
+    endforeach()
+    if(TARGET libjhp)
+        install(TARGETS libjhp RUNTIME DESTINATION . LIBRARY DESTINATION . ARCHIVE DESTINATION lib)
+        install(FILES include/libjhp.h include/jhp.h include/jhp_ext.h include/jhp_export.h
+                DESTINATION include)
+    endif()
+    if(JHP_BUILD_EXTENSIONS)
+        install(DIRECTORY "${CMAKE_BINARY_DIR}/bin/ext/" DESTINATION ext
+                FILES_MATCHING PATTERN "*.dll" PATTERN "*.so" PATTERN "*.dylib")
+    endif()
+    install(DIRECTORY sapi/ DESTINATION sapi)
+    install(FILES jhp.ini-production jhp.ini-development DESTINATION .)
+endif()
+
+if(JHP_BUILD_TESTS)
+    enable_testing()
+    # tests run from build/bin with this ini so the bundled extensions are
+    # actually loaded (on Windows that also proves the DLLs link to jhp8ts.dll)
+    file(WRITE "${CMAKE_BINARY_DIR}/bin/jhp.ini"
+        "extension_dir = \"${CMAKE_BINARY_DIR}/bin/ext\"\n"
+        "error_reporting = E_ALL\n"
+        "display_errors = 1\n"
+        "log_errors = 0\n"
+        "date.timezone = UTC\n"
+        "extension = jhp_mbstring\n"
+        "extension = jhp_apcu\n"
+        "extension = jhp_demo\n")
+    add_test(NAME cli_hello COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/hello.jhp)
+    set_tests_properties(cli_hello PROPERTIES PASS_REGULAR_EXPRESSION "Hello, JHP")
+    add_test(NAME cli_stdlib COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/stdlib.jhp)
+    set_tests_properties(cli_stdlib PROPERTIES PASS_REGULAR_EXPRESSION "stdlib OK")
+    add_test(NAME cli_include COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/include/main.jhp)
+    set_tests_properties(cli_include PROPERTIES PASS_REGULAR_EXPRESSION "include OK")
+    add_test(NAME cli_exit COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/exit.jhp)
+    set_tests_properties(cli_exit PROPERTIES PASS_REGULAR_EXPRESSION "exiting")
+    add_test(NAME cli_lint COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/hello.jhp)
+    set_tests_properties(cli_lint PROPERTIES PASS_REGULAR_EXPRESSION "No syntax errors")
+    add_test(NAME cli_eval COMMAND jhp -r "echo 6*7;")
+    set_tests_properties(cli_eval PROPERTIES PASS_REGULAR_EXPRESSION "42")
+    add_test(NAME cli_magic COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/magic.jhp)
+    set_tests_properties(cli_magic PROPERTIES PASS_REGULAR_EXPRESSION "magic OK")
+    add_test(NAME cli_eof COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/eof.jhp)
+    set_tests_properties(cli_eof PROPERTIES PASS_REGULAR_EXPRESSION "eof 42")
+    add_test(NAME cli_str COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/str.jhp)
+    set_tests_properties(cli_str PROPERTIES PASS_REGULAR_EXPRESSION "str OK")
+    add_test(NAME cli_deep_include COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/deep/main.jhp)
+    set_tests_properties(cli_deep_include PROPERTIES PASS_REGULAR_EXPRESSION "dyn include OK")
+    if(TARGET libjhp)
+        find_package(Threads)
+        add_executable(embed_threads tests/embed/embed_threads.c)
+        target_link_libraries(embed_threads PRIVATE libjhp)
+        if(Threads_FOUND)
+            target_link_libraries(embed_threads PRIVATE Threads::Threads)
+        endif()
+        add_test(NAME embed_threads COMMAND embed_threads
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/embed/thread.jhp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/embed)
+        set_tests_properties(embed_threads PROPERTIES
+            PASS_REGULAR_EXPRESSION "threads OK")
+
+        add_executable(embed_host tests/embed/embed_host.c)
+        target_link_libraries(embed_host PRIVATE libjhp)
+        target_include_directories(embed_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+        add_test(NAME embed_hello COMMAND embed_host
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/embed/hello.jhp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/embed)
+        set_tests_properties(embed_hello PROPERTIES
+            PASS_REGULAR_EXPRESSION "error path OK")
+    endif()
+    # a rewrite that failed used to be mistaken for "consumed", which made the
+    # scanner spin on the same character: this must报错, not hang
+    add_test(NAME cli_empty_include COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/empty_include.jhp)
+    set_tests_properties(cli_empty_include PROPERTIES
+        PASS_REGULAR_EXPRESSION "empty include path")
+    add_test(NAME cli_ini_dir COMMAND jhp -c . -r "echo extension_loaded('apcu')?'ini_dir OK':'';")
+    set_tests_properties(cli_ini_dir PROPERTIES PASS_REGULAR_EXPRESSION "ini_dir OK")
+    add_test(NAME cli_echo_if COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/echo_if.jhp)
+    set_tests_properties(cli_echo_if PROPERTIES PASS_REGULAR_EXPRESSION "echo_if OK")
+    add_test(NAME cli_compat COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/compat.jhp)
+    set_tests_properties(cli_compat PROPERTIES PASS_REGULAR_EXPRESSION "compat OK")
+    add_test(NAME cli_lint_error COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/bad.jhp)
+    set_tests_properties(cli_lint_error PROPERTIES WILL_FAIL TRUE)
+    if(JHP_BUILD_CGI)
+        add_test(NAME cgi_hello COMMAND jhp-cgi -f ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello.jhp)
+        set_tests_properties(cgi_hello PROPERTIES
+            PASS_REGULAR_EXPRESSION "Hello, JHP")
+    endif()
+    get_property(_jhp_tests DIRECTORY PROPERTY TESTS)
+    foreach(_t ${_jhp_tests})
+        set_tests_properties(${_t} PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    endforeach()
+endif()

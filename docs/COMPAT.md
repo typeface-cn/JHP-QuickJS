@@ -1,0 +1,208 @@
+# JHP 与 PHP 的功能对照
+
+「功能对位、名称不强求一致」，但为了迁移成本，JHP 尽量沿用 PHP 的函数名。
+下表按 PHP 手册的章节组织，左列是 PHP，右列是 JHP 的实现位置与差异。
+
+## 语言与执行模型
+
+| PHP | JHP | 说明 |
+| --- | --- | --- |
+| `<?php ... ?>` | `<?js ... js?>` | 关闭符也接受 `?>` |
+| `<?= $x ?>` | `<?= x ?>`、`<?js= x js?>` | 直接输出 |
+| `include` / `require` | 同名，字面量路径编译期内联 | 编译期内联 ⇒ 共享作用域；动态路径走运行时 |
+| `include_once` / `require_once` | 同名 | 以规范化后的绝对路径判重 |
+| `exit` / `die` | 同名，`exit;` 也可 | 抛 `{__jhpExit:true}`，由运行时转成退出码 |
+| 全局变量、`$GLOBALS` | 函数作用域内的 `var`/`let`；全局用 `globalThis` | 模板整体被包进 `(function(){ ... })()` |
+| 常量 `PHP_VERSION` | `JHP_VERSION`、`JHP_BUILD` | |
+| `phpinfo()` | `jhpinfo()` | |
+
+**变量写法**：JHP 的模板体是真正的 JavaScript，所以 PHP 的 `$name` 要写成 `name`
+（`$name` 也是合法标识符，但声明与使用必须一致）。字符串拼接用 `+`，不是 `.`；
+需要 PHP 的「关联数组」字面量 `['k' => 1]` 时写成对象 `{k: 1}`。
+`array(1, 2, 3)` 这种按位置传值的写法可用（返回普通数组），带键的请直接用对象字面量。
+
+## 超全局变量
+
+| PHP | JHP |
+| --- | --- |
+| `$_GET` `$_POST` `$_COOKIE` `$_REQUEST` `$_FILES` `$_SERVER` `$_SESSION` | 同名 |
+| `$_ENV` | `$_SERVER` 里已含全部 CGI 环境变量，另可用 `getenv()` |
+| `$argv` / `$argc` | 同名（CLI） |
+
+`$_FILES.name/type/size/tmp_name/error` 字段与 PHP 一致，`error` 使用 PHP 的常量数值。
+
+## 输出控制
+
+`echo` `print` `printf` `sprintf` `vprintf` `number_format` `print_r` `var_dump` `var_export`
+`ob_start` `ob_get_clean` `ob_get_contents` `ob_get_level` `ob_end_clean` `ob_end_flush`
+`ob_flush` `flush` —— 全部同名实现（`src/js/jhp_prelude.js`）。
+
+## 字符串
+
+`strlen` `substr` `strpos` `stripos` `strrpos` `str_replace` `str_ireplace` `str_repeat`
+`str_pad` `str_split` `strstr` `stristr` `strtolower` `strtoupper` `ucfirst` `lcfirst`
+`ucwords` `trim` `ltrim` `rtrim` `explode` `implode`/`join` `nl2br` `htmlspecialchars`
+`html_entity_decode` `strip_tags` `sprintf` `vsprintf` `substr_count` `wordwrap` `sprintf`
+`str_contains` `str_starts_with` `str_ends_with` `sprintf` `chr` `ord` `strrev` `similar_text`
+`soundex` `metaphone`(缺省未实现) `strcmp` `strcasecmp` `strncmp` `levenshtein` `quotemeta`
+`str_word_count`
+
+**正则**：`preg_match`/`preg_match_all` 的 `$matches` 在 JS 里没有引用传参，调用前要先声明
+一个数组再传入：`var m = []; preg_match('/x(\d+)/', s, m);`。
+
+**差异**：只支持 UTF-8 字节语义的 `strlen`；多字节计数请用 `mb_strlen`（`jhp_mbstring.dll`）。
+
+**转义差异（重要）**：字符串是 JavaScript 的，`"\s"` 会变成 `s`，所以正则要写 `"/\\s+/"`
+或 `new RegExp("\\s+")`；PHP 里 `"\s"` 保持原样的写法在 JHP 中不成立。
+
+## 数组
+
+`array_keys` `array_values` `array_merge` `array_slice` `array_splice` `array_search`
+`array_key_exists` `array_key_first` `array_key_last` `array_flip` `array_unique`
+`array_filter` `array_map` `array_reduce` `array_walk` `array_push` `array_pop` `array_shift`
+`array_unshift` `array_sum` `array_product` `array_reverse` `array_combine` `array_fill`
+`array_pad` `array_chunk` `array_column` `array_splice` `array_product` `array_rand`
+`in_array` `count` `sort` `rsort` `usort` `asort` `arsort` `ksort` `krsort`
+`krsort` `asort` `arsort` `range` `shuffle` `array_rand` `max` `min`
+`current` `reset` `end` `next` `prev` `key` `array_is_list` `array_key_first` `array_key_last`
+
+**差异**：PHP 的「关联数组」在 JHP 里就是普通对象或数组；`sort()` 等原地函数接受数组对象。
+
+## 数学与进制
+
+`round` `floor` `ceil` `abs` `pow` `sqrt` `fmod` `pi` `is_nan` `is_finite`
+`max` `min` `rand` `mt_rand` `mt_srand` `decbin` `bindec` `dechex` `hexdec` `decoct`
+`octdec` `base_convert` —— 与 PHP 同名同义（JS 只在 `Math` 上提供，JHP 补成全局函数）。
+
+## 类型与判断
+
+`isset` `empty` `is_array` `is_string` `is_int`/`is_integer` `is_float`/`is_double` `is_bool`
+`is_null` `is_object` `is_callable` `is_numeric` `is_scalar` `gettype` `settype`
+`intval` `floatval` `strval` `boolval` —— 同名。
+
+## JSON / 正则 / URL
+
+| 类别 | 函数 |
+| --- | --- |
+| JSON | `json_encode` `json_decode` `json_last_error`（`JSON_PRETTY_PRINT` 等常量已提供） |
+| 正则 | `preg_match` `preg_match_all` `preg_replace` `preg_replace_callback` `preg_split` `preg_quote` `preg_grep` |
+| URL | `urlencode` `urldecode` `rawurlencode` `rawurldecode` `parse_url` `parse_str` `http_build_query` |
+
+## 文件系统
+
+`file_get_contents` `file_put_contents` `fopen` `fclose` `fread` `fwrite` `fgets` `feof`
+`file_exists` `is_file` `is_dir` `mkdir` `rmdir` `unlink` `rename` `copy` `filesize`
+`filemtime` `basename` `dirname` `pathinfo` `realpath` `scandir` `glob` `tempnam` `sys_get_temp_dir`
+`readfile` `fpassthru` —— 同名，落在 `__jhp.readFile/writeFile` 等原生函数上。
+`flock()` 存在但恒返回 `false`。
+
+## 日期与时间
+
+`time` `microtime` `date` `gmdate` `mktime` `gmmktime` `strtotime` `checkdate` `date_default_timezone_set`
+`date_default_timezone_get` —— `date()` 支持 `Y y m n d j H G h g i s A a D l N w z t L U e T` 等格式符。
+
+## HTTP 与输出头
+
+`header` `setcookie` `http_response_code` `headers_sent` `getallheaders` `header_remove`
+`setrawcookie` `http_build_query` —— 同名；`header()` 支持 `HTTP/1.1 404 Not Found` 这种状态行写法。
+
+## Session
+
+`session_start` `session_id` `session_name` `session_destroy` `session_regenerate_id`
+`session_unset` `session_write_close` —— 文件型存储（`jhp.session.save_path`，缺省用临时目录），
+内容为 JSON；`$_SESSION` 在请求结束时落盘。
+
+## 哈希与编码
+
+`md5` `md5_file` `sha1` `sha1_file` `hash`（md5/sha1/sha256）`hash_hmac` `hash_equals`
+`crc32` `base64_encode` `base64_decode` `bin2hex` `hex2bin` `random_bytes` `random_int` `uniqid`
+`password_hash` `password_verify` —— 纯 C 实现（`src/core/jhp_std_hash.c`），无 OpenSSL 依赖。
+
+## 进程与环境
+
+`getenv` `putenv` `getmypid` `php_uname`(→`jhp_uname`) `memory_get_usage` `memory_get_peak_usage`
+`usleep` `sleep` `error_log` `trigger_error` `ini_get` `ini_set` `getmypid`
+`function_exists` `extension_loaded` `get_loaded_extensions` `jhp_uname`
+
+## SAPI 对应
+
+| PHP | JHP |
+| --- | --- |
+| `php.exe` | `jhp.exe` / `jhp-win.exe` |
+| `php-cgi.exe` | `jhp-cgi.exe` |
+| `php-fpm` | `jhp-fpm.exe` |
+| `phpdbg` | `jhpdbg.exe`（REPL） |
+| `php7.dll` / `php8ts.dll` | `jhp8ts.dll`（`-DJHP_THREAD_SAFE=OFF` 时 `jhp8.dll`） |
+| `php8apache2_4.dll` | `jhp8apache2_4.dll` |
+| `ext\php_apcu.dll` | `ext\jhp_apcu.dll` |
+| `ext\php_mbstring.dll` | `ext\jhp_mbstring.dll` |
+
+## 魔术常量与 include
+
+- `__FILE__` `__DIR__` `__LINE__` 在编译期替换成当前模板的路径/目录/行号，
+  出现在 `echo`、表达式里都能用。
+- `include` / `require` / `*_once` 后跟**字面量**，或由字面量与 `__DIR__`/`__FILE__`
+  用 `+` 拼出的常量表达式（如 `require_once __DIR__ + '/lib.jhp'`），都在编译期内联，
+  与被包含文件共享作用域（函数、变量可见），只编译一次并按 mtime 缓存。
+- 其它运行期才能算出的路径（变量、函数返回值）编译成 `__jhp.include(expr)`：
+  文件在独立的全局作用域里执行，看不到调用方的局部变量；`*_once` 的语义由
+  `__jhp.includeOnce` 维护。文件不存在时 `include` 静默跳过，`require` 应改用字面量形式。
+
+## 常量
+
+`PHP_EOL` `PHP_INT_MAX` `PHP_INT_SIZE` `PHP_OS` `PHP_OS_FAMILY` `PHP_FLOAT_*` `PATH_SEPARATOR`
+`DIRECTORY_SEPARATOR` `FILE_APPEND` `FILE_IGNORE_NEW_LINES` `FILE_SKIP_EMPTY_LINES`
+`LOCK_*` `SORT_*` `COUNT_*` `ENT_*` `JSON_PRETTY_PRINT` `JSON_UNESCAPED_*` `M_*` `E_*`
+`PREG_*` `STR_PAD_*` `ARRAY_FILTER_USE_*` `CASE_LOWER/UPPER`，以及 `define()` / `defined()` /
+`constant()`。
+
+`strlen()` 返回 **UTF-8 字节数**（和 PHP 一致，二进制安全）；`substr()` / `strpos()` 按
+UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
+
+## 明确未实现
+
+- 类/命名空间与自动加载（模板里直接写 ES 的 `class`，但没有 `spl_autoload`、`class_exists`）。
+- `compact()` / `extract()` / `set_error_handler()`：依赖 PHP 的符号表魔法，JS 里没有等价物。
+- `flock()`：保留函数名但始终返回 `false`（文件锁未接进运行时）。
+- 引用传递（`&$x`）：JS 没有引用，数组/对象天然共享。
+- `ext\jhp_pdo`、`jhp_curl`、`jhp_gd`、`jhp_openssl` 尚未提供；`fetch()` 依赖 QuickJS 的宿主注入，
+  目前 HTTP 客户端请用 `__jhp` 之外的宿主能力或在扩展里实现。
+- 输出压缩、OPcache 之类的字节码缓存（模板编译缓存已覆盖大部分收益）。
+
+## 0.9.4 补充
+
+- 闭合标签后紧跟的一个换行（`\n` 或 `\r\n`）被丢弃，与 PHP 一样：`js?>` 之后的空行不属于输出。
+- `header()` 的 name/value 含 CR/LF（或 name 含 `:`）时直接返回 false，避免响应头注入；
+  PHP 8 的 `header()` 同样拒绝换行。
+- `ini_set()` 在启动后写入**线程局部**覆盖层，`ini_get()` 先查覆盖层再查全局 ini；
+  全局 ini 在启动后只读，因此多 worker 并发 `ini_set` 不会互相踩踏。
+- `jhp_startup()` 是原子的一次性初始化：多个线程同时建引擎时只有一个线程解析 ini、
+  加载扩展，其余线程等它完成（此前有竞争）。
+- `include` 后面没有路径（如 `echo include`）现在是编译错误 `empty include path`；
+  此前这种写法会让编译器原地打转。
+
+## 0.9.3 补充（嵌入 SAPI）
+
+- `libjhp` 的 `sapi.name` 是 `embed`，与 `apache` 一样使用虚拟 cwd：脚本里的相对路径按
+  root/脚本目录解析，不会 `chdir`，多 worker 并行安全。
+- 嵌入层不实现 `getallheaders()` 之外的特殊行为，请求头按 CGI 规则映射成 `HTTP_*`，
+  `Content-Type`/`Content-Length`/`Host` 走专用变量。
+- `values` 里的 ini 覆盖在启动后写入，只影响之后创建的 runtime；`max_execution_time`
+  之类的请求级键仍然按请求读取。
+- 引擎与线程绑定：在同一线程内可以先 `jhp_engine_free` 再 `jhp_engine_new`，但不能跨线程传递。
+
+## 0.9.2 补充
+
+- `if (cond) echo ...;` / `else echo ...;` / `while (cond) echo ...;` 这类单语句写法
+  现在和带花括号一样会被改写成 `echo(...)`；`print_r` / `printf` 仍按普通调用处理。
+- `hash()` / `hash_hmac()` 支持 `md5` `sha1` `sha256`；`sha384`/`sha512` 等未内置的算法
+  返回 `false`（不再静默退化成 sha256），`hash_hmac()` 也不再忽略算法名。
+- 新增 `serialize()` / `unserialize()`（PHP 文本格式，对象拍平成关联数组）、
+  `addslashes()` / `stripslashes()`、`strtr()`、`chunk_split()`、`strpbrk()`、
+  `array_diff()` / `array_intersect()` / `array_merge_recursive()` / `uasort()` / `uksort()`。
+- 上传：`$_FILES[*].tmp_name` 指向 `sys_get_temp_dir()/jhp-upload-<随机>`，
+  新增 `is_uploaded_file()` / `move_uploaded_file()`；请求结束仍未被移走的临时文件会被删除。
+- `jhp_apcu`：删除/过期改用墓碑标记，线性探测不会因为中间出现空槽而漏掉后续键；
+  `APCU_VERSION` 升到 3，旧共享段会被自动重建。
+- Windows：`dirname("C:/a")` 返回 `C:/`；扩展加载失败会带上 `LoadLibrary` 错误码；
+  `jhp-win.exe` 出错时弹消息框（和 `php-win.exe` 一致）。

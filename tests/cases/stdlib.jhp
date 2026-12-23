@@ -1,0 +1,22 @@
+<?js
+var a = [3, 1, 2];
+sort(a);
+var ok = true;
+ok = ok && implode(",", a) === "1,2,3";
+ok = ok && strlen("abcdef") === 6;
+ok = ok && substr("abcdef", 1, 3) === "bcd";
+ok = ok && strtoupper("abc") === "ABC";
+ok = ok && count(a) === 3;
+ok = ok && in_array(2, a);
+ok = ok && json_encode({ x: 1 }) === '{"x":1}';
+ok = ok && json_decode('{"y":2}').y === 2;
+ok = ok && md5("abc") === "900150983cd24fb0d6963f7d28e17f72";
+ok = ok && base64_encode("jhp") === "amhw";
+ok = ok && sprintf("%05.2f", 3.14159) === "03.14";
+ok = ok && date("Y") >= 2020;
+ok = ok && preg_match("/^a.c$/", "abc") === 1;
+ok = ok && str_pad("7", 3, "0", STR_PAD_LEFT) === "007";
+ok = ok && array_key_exists("x", { x: 1 });
+if (!ok) { echo "stdlib FAILED"; exit(1); }
+echo "stdlib OK";
+js?>

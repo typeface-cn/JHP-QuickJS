@@ -1,0 +1,11 @@
+<?js
+var ok = true;
+ok = ok && strlen("世界") === 6;
+ok = ok && mb_strlen("世界") === 2;
+$buf = "";
+print_r({ k: "v" });
+printf("%s=%d", "x", 5);
+ok = ok && sprintf("%05.2f", 3.14159) === "03.14";
+ok = ok && defined("PHP_EOL");
+echo ok ? "str OK" : "str FAILED";
+js?>

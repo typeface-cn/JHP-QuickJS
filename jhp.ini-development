@@ -1,0 +1,48 @@
+; ---------------------------------------------------------------------------
+; jhp.ini-development - verbose settings for working on templates
+; ---------------------------------------------------------------------------
+
+[jhp]
+engine = "quickjs"
+
+extension_dir = "ext"
+include_path = ".;ext;includes"
+
+doc_root =
+
+error_reporting = "E_ALL"
+display_errors = On
+html_errors = On
+log_errors = On
+error_log = ""
+debug = On
+
+max_execution_time = 0
+memory_limit = 128M
+
+default_charset = "UTF-8"
+default_mimetype = "text/html"
+output_buffering = 0
+
+expose_jhp = On
+
+template.cache = Off
+compile.check_mtime = On
+
+session.name = "JHPSESSID"
+session.save_path = ""
+session.gc_maxlifetime = 1440
+session.cookie_lifetime = 0
+session.auto_start = Off
+
+date.timezone = "Asia/Shanghai"
+
+cgi.fix_pathinfo = On
+
+; jhp_apcu: size of the shared memory segment ("4M", "512K" or plain bytes)
+apcu.shm_size = "4M"
+
+extension = jhp_mbstring
+extension = jhp_apcu
+extension = jhp_demo
+

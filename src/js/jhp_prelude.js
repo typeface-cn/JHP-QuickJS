@@ -1,0 +1,1955 @@
+/*
+ * jhp_prelude.js - the "PHP standard library" of JHP, written in JavaScript
+ * on top of the small C primitive set exposed as globalThis.__jhp.
+ *
+ * It is evaluated once per request, before the template.  Everything defined
+ * here becomes a real global, so templates can call echo(), strlen(), $_GET
+ * and friends just like in PHP.
+ */
+(function () {
+    'use strict';
+
+    var J = globalThis.__jhp;
+    var G = globalThis;
+
+    /* ------------------------------------------------------------------ */
+    /* output buffering                                                   */
+    /* ------------------------------------------------------------------ */
+    var bufStack = [];   /* {data, callback} */
+
+    function out(s) {
+        if (bufStack.length)
+            bufStack[bufStack.length - 1].data += s;
+        else
+            J.write(s);
+    }
+    G.__jhp_out = out;
+
+    function echo() {
+        var s = '';
+        for (var i = 0; i < arguments.length; i++) {
+            var v = arguments[i];
+            s += (v === null || v === undefined) ? ''
+               : (typeof v === 'object' ? 'Array' : String(v));
+        }
+        out(s);
+    }
+
+    function print(s) {
+        out(s === null || s === undefined ? '' : String(s));
+        return 1;
+    }
+
+    function ob_start(cb) {
+        bufStack.push({ data: '', callback: typeof cb === 'function' ? cb : null });
+        return true;
+    }
+    function ob_get_contents() {
+        return bufStack.length ? bufStack[bufStack.length - 1].data : '';
+    }
+    function ob_get_level() { return bufStack.length; }
+    function ob_get_clean() {
+        if (!bufStack.length) return false;
+        var top = bufStack.pop();
+        return top.data;
+    }
+    function ob_end_clean() {
+        if (!bufStack.length) return false;
+        bufStack.pop();
+        return true;
+    }
+    function ob_end_flush() {
+        if (!bufStack.length) return false;
+        var top = bufStack.pop();
+        if (top.callback) out(String(top.callback(top.data, 2) || ''));
+        else out(top.data);
+        return true;
+    }
+    function ob_flush() {
+        if (!bufStack.length) return false;
+        var top = bufStack[bufStack.length - 1];
+        if (top.callback) out(String(top.callback(top.data, 1) || ''));
+        else out(top.data);
+        top.data = '';
+        return true;
+    }
+    function flush() { J.flush(); }
+
+    /* ------------------------------------------------------------------ */
+    /* types                                                              */
+    /* ------------------------------------------------------------------ */
+    function is_array(v) { return Array.isArray(v); }
+    function is_string(v) { return typeof v === 'string'; }
+    function is_int(v) { return typeof v === 'number' && Math.floor(v) === v && isFinite(v); }
+    function is_float(v) { return typeof v === 'number' && !is_int(v); }
+    function is_bool(v) { return typeof v === 'boolean'; }
+    function is_null(v) { return v === null || v === undefined; }
+    function is_object(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+    function is_function(v) { return typeof v === 'function'; }
+    function is_callable(v) { return typeof v === 'function'; }
+    function is_numeric(v) {
+        if (typeof v === 'number') return isFinite(v);
+        if (typeof v !== 'string') return false;
+        return v.trim() !== '' && !isNaN(Number(v));
+    }
+    function is_scalar(v) {
+        return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+    }
+    function gettype(v) {
+        if (v === null || v === undefined) return 'NULL';
+        if (Array.isArray(v)) return 'array';
+        return typeof v;
+    }
+    function intval(v, base) {
+        if (typeof v === 'number') return v | 0;
+        if (typeof v === 'boolean') return v ? 1 : 0;
+        if (v === null || v === undefined) return 0;
+        var n = parseInt(String(v), base || 10);
+        return isNaN(n) ? 0 : n;
+    }
+    function floatval(v) {
+        if (typeof v === 'number') return v;
+        var n = parseFloat(String(v));
+        return isNaN(n) ? 0 : n;
+    }
+    function strval(v) { return v === null || v === undefined ? '' : String(v); }
+    function boolval(v) { return !!v; }
+    function settype(obj, key, type) {
+        obj[key] = type === 'integer' ? intval(obj[key]) : type === 'float' ? floatval(obj[key])
+            : type === 'string' ? strval(obj[key]) : type === 'boolean' ? !!obj[key] : obj[key];
+        return true;
+    }
+
+    function isset() {
+        for (var i = 0; i < arguments.length; i++) {
+            if (arguments[i] === null || arguments[i] === undefined) return false;
+        }
+        return true;
+    }
+    function empty_(v) {
+        if (v === null || v === undefined || v === false) return true;
+        if (typeof v === 'number') return v === 0;
+        if (typeof v === 'string') return v === '' || v === '0';
+        if (Array.isArray(v)) return v.length === 0;
+        if (typeof v === 'object') return Object.keys(v).length === 0;
+        return false;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* strings                                                            */
+    /* ------------------------------------------------------------------ */
+    function strlen(s) {
+        if (s === null || s === undefined) return 0;
+        return J.byteLength ? J.byteLength(String(s)) : String(s).length;
+    }
+    function substr(s, start, len) {
+        s = String(s === null || s === undefined ? '' : s);
+        if (start < 0) start = Math.max(0, s.length + start);
+        if (len === undefined || len === null) return s.substring(start);
+        if (len < 0) return s.substring(start, Math.max(start, s.length + len));
+        return s.substr(start, len);
+    }
+    function strpos(hay, needle, offset) {
+        var i = String(hay).indexOf(String(needle), offset || 0);
+        return i < 0 ? false : i;
+    }
+    function stripos(hay, needle, offset) {
+        var i = String(hay).toLowerCase().indexOf(String(needle).toLowerCase(), offset || 0);
+        return i < 0 ? false : i;
+    }
+    function strrpos(hay, needle) {
+        var i = String(hay).lastIndexOf(String(needle));
+        return i < 0 ? false : i;
+    }
+    function strstr(hay, needle, before) {
+        var s = String(hay), n = String(needle);
+        var i = s.indexOf(n);
+        if (i < 0) return false;
+        return before ? s.substring(0, i) : s.substring(i);
+    }
+    function str_replace(search, replace, subject) {
+        if (Array.isArray(search)) {
+            for (var i = 0; i < search.length; i++)
+                subject = str_replace(search[i], Array.isArray(replace) ? replace[i] : replace, subject);
+            return subject;
+        }
+        return String(subject).split(String(search)).join(String(replace));
+    }
+    function str_ireplace(search, replace, subject) {
+        var s = String(subject);
+        var re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+        return s.replace(re, String(replace));
+    }
+    function str_repeat(s, n) {
+        var r = '';
+        for (var i = 0; i < n; i++) r += s;
+        return r;
+    }
+    function str_pad(s, len, pad, type) {
+        s = String(s); pad = pad === undefined ? ' ' : String(pad);
+        if (s.length >= len) return s;
+        var need = len - s.length, fill = '';
+        while (fill.length < need) fill += pad;
+        fill = fill.substr(0, need);
+        if (type === 'STR_PAD_LEFT' || type === 0) return fill + s;
+        if (type === 'STR_PAD_BOTH' || type === 2) {
+            var l = Math.floor(need / 2);
+            return fill.substr(0, l) + s + fill.substr(0, need - l);
+        }
+        return s + fill;
+    }
+    function strtolower(s) { return String(s).toLowerCase(); }
+    function strtoupper(s) { return String(s).toUpperCase(); }
+    function ucfirst(s) { s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
+    function lcfirst(s) { s = String(s); return s.charAt(0).toLowerCase() + s.slice(1); }
+    function ucwords(s) {
+        return String(s).replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); });
+    }
+    function trim(s, chars) {
+        if (chars === undefined) return String(s).trim();
+        var set = String(chars).split('');
+        var r = String(s), i = 0, j = r.length;
+        while (i < j && set.indexOf(r[i]) >= 0) i++;
+        while (j > i && set.indexOf(r[j - 1]) >= 0) j--;
+        return r.substring(i, j);
+    }
+    function ltrim(s, chars) {
+        if (chars === undefined) return String(s).replace(/^\s+/, '');
+        var set = String(chars).split(''), r = String(s), i = 0;
+        while (i < r.length && set.indexOf(r[i]) >= 0) i++;
+        return r.substring(i);
+    }
+    function rtrim(s, chars) {
+        if (chars === undefined) return String(s).replace(/\s+$/, '');
+        var set = String(chars).split(''), r = String(s), j = r.length;
+        while (j > 0 && set.indexOf(r[j - 1]) >= 0) j--;
+        return r.substring(0, j);
+    }
+    function explode(delim, s, limit) {
+        var parts = String(s).split(String(delim));
+        if (limit !== undefined && limit !== null) {
+            if (limit > 0) return parts.slice(0, limit);
+            if (limit < 0) return parts.slice(0, parts.length + limit);
+        }
+        return parts;
+    }
+    function implode(glue, arr) {
+        if (arr === undefined) { arr = glue; glue = ''; }
+        if (!Array.isArray(arr)) arr = Object.keys(arr || {}).map(function (k) { return arr[k]; });
+        return arr.join(String(glue));
+    }
+    function str_contains(hay, needle) { return String(hay).indexOf(String(needle)) >= 0; }
+    function str_starts_with(hay, needle) { return String(hay).lastIndexOf(String(needle), 0) === 0; }
+    function str_ends_with(hay, needle) {
+        var h = String(hay), n = String(needle);
+        return h.length >= n.length && h.lastIndexOf(n) === h.length - n.length;
+    }
+    function strrev(s) { return String(s).split('').reverse().join(''); }
+    function str_split(s, n) {
+        s = String(s); n = n || 1;
+        var r = [];
+        for (var i = 0; i < s.length; i += n) r.push(s.substr(i, n));
+        return r;
+    }
+    function substr_count(hay, needle) {
+        if (!needle) return 0;
+        return String(hay).split(String(needle)).length - 1;
+    }
+    function nl2br(s) { return String(s).replace(/\r\n|\r|\n/g, '<br />\n'); }
+    function htmlspecialchars(s, flags, enc, doubleEncode) {
+        s = String(s === null || s === undefined ? '' : s);
+        s = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+             .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        return s;
+    }
+    function htmlentities(s) { return htmlspecialchars(s); }
+    function html_entity_decode(s) {
+        return String(s).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&apos;/g, "'")
+            .replace(/&nbsp;/g, ' ');
+    }
+    function strip_tags(s) { return String(s).replace(/<[^>]*>/g, ''); }
+    function nl2br_ok() { return true; }
+    function bin2hex(s) {
+        var r = '';
+        for (var i = 0; i < s.length; i++) {
+            var c = s.charCodeAt(i) & 0xff;
+            r += (c < 16 ? '0' : '') + c.toString(16);
+        }
+        return r;
+    }
+    function hex2bin(s) {
+        s = String(s);
+        var r = '';
+        for (var i = 0; i + 1 < s.length; i += 2) r += String.fromCharCode(parseInt(s.substr(i, 2), 16));
+        return r;
+    }
+    function sprintf(fmt) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        var ai = 0;
+        return String(fmt).replace(/%(\d+\$)?([-+ 0]*)(\d+)?(?:\.(\d+))?([bcdeEfFgGosuxX%])/g,
+            function (m, pos, flags, width, prec, spec) {
+                if (spec === '%') return '%';
+                var v;
+                if (pos) v = args[parseInt(pos, 10) - 1];
+                else v = args[ai++];
+                var out;
+                switch (spec) {
+                case 's': out = String(v === null || v === undefined ? '' : v); break;
+                case 'd': case 'i': out = String(Math.trunc(Number(v) || 0)); break;
+                case 'u': out = String(Math.trunc(Number(v) || 0) >>> 0); break;
+                case 'f': case 'F': out = Number(v || 0).toFixed(prec === undefined ? 6 : Number(prec)); break;
+                case 'e': case 'E':
+                    out = Number(v || 0).toExponential(prec === undefined ? 6 : Number(prec));
+                    if (spec === 'E') out = out.toUpperCase();
+                    break;
+                case 'g': case 'G':
+                    out = String(Number(v || 0));
+                    if (spec === 'G') out = out.toUpperCase();
+                    break;
+                case 'x': out = (Number(v) >>> 0).toString(16); break;
+                case 'X': out = (Number(v) >>> 0).toString(16).toUpperCase(); break;
+                case 'o': out = (Number(v) >>> 0).toString(8); break;
+                case 'b': out = (Number(v) >>> 0).toString(2); break;
+                case 'c': out = String.fromCharCode(Number(v) || 0); break;
+                default: out = m;
+                }
+                if (prec !== undefined && (spec === 's')) out = out.substr(0, Number(prec));
+                if (width) {
+                    width = Number(width);
+                    if (out.length < width) {
+                        var padChar = flags.indexOf('0') >= 0 ? '0' : ' ';
+                        var pad = str_repeat(padChar, width - out.length);
+                        out = flags.indexOf('-') >= 0 ? out + pad : pad + out;
+                    }
+                }
+                if (flags.indexOf('+') >= 0 && Number(v) > 0 && 'difF'.indexOf(spec) >= 0)
+                    out = '+' + out;
+                return out;
+            });
+    }
+    function printf(fmt) {
+        out(sprintf.apply(null, arguments));
+        return arguments.length - 1;
+    }
+    function number_format(n, dec, decPoint, thousandsSep) {
+        dec = dec === undefined ? 0 : dec;
+        decPoint = decPoint === undefined ? '.' : decPoint;
+        thousandsSep = thousandsSep === undefined ? ',' : thousandsSep;
+        var s = Number(n).toFixed(dec);
+        var parts = s.split('.');
+        parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep);
+        return parts.join(decPoint);
+    }
+    function wordwrap(s, width, brk, cut) {
+        width = width || 75; brk = brk || '\n';
+        return String(s).split('\n').map(function (line) {
+            var res = '', cur = '';
+            line.split(' ').forEach(function (w) {
+                if ((cur + ' ' + w).trim().length > width) { res += (res ? brk : '') + cur.trim(); cur = w; }
+                else cur += ' ' + w;
+            });
+            return res + (res ? brk : '') + cur.trim();
+        }).join('\n');
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* arrays                                                             */
+    /* ------------------------------------------------------------------ */
+    function count(v) {
+        if (v === null || v === undefined) return 0;
+        if (Array.isArray(v)) return v.length;
+        if (typeof v === 'object') return Object.keys(v).length;
+        return 1;
+    }
+    function array_keys(o) {
+        if (Array.isArray(o)) return o.map(function (_, i) { return i; });
+        return Object.keys(o || {});
+    }
+    function array_values(o) {
+        if (Array.isArray(o)) return o.slice();
+        return Object.keys(o || {}).map(function (k) { return o[k]; });
+    }
+    function array_merge() {
+        var arrays = Array.prototype.slice.call(arguments);
+        if (arrays.every(Array.isArray)) {
+            var r = [];
+            arrays.forEach(function (a) { r = r.concat(a); });
+            return r;
+        }
+        var out = {};
+        arrays.forEach(function (a) {
+            Object.keys(a || {}).forEach(function (k) { out[k] = a[k]; });
+        });
+        return out;
+    }
+    function array_map(cb, arr) {
+        if (Array.isArray(arr)) return arr.map(function (v, i) { return cb(v, i); });
+        var o = {};
+        Object.keys(arr || {}).forEach(function (k) { o[k] = cb(arr[k], k); });
+        return o;
+    }
+    function array_filter(arr, cb, mode) {
+        var byKey = (mode & 2) === 2;
+        if (Array.isArray(arr)) {
+            return arr.filter(function (v, i) {
+                return cb ? (byKey ? cb(i) : cb(v, i)) : v;
+            });
+        }
+        var o = {};
+        Object.keys(arr || {}).forEach(function (k) {
+            var keep = cb ? (byKey ? cb(k) : cb(arr[k], k)) : arr[k];
+            if (keep) o[k] = arr[k];
+        });
+        return o;
+    }
+    function array_reduce(arr, cb, initial) {
+        var acc = initial;
+        var started = arguments.length > 2;
+        (arr || []).forEach(function (v, i) {
+            if (!started) { acc = v; started = true; return; }
+            acc = cb(acc, v, i);
+        });
+        return acc;
+    }
+    function array_slice(arr, offset, len, preserve) {
+        if (offset < 0) offset = Math.max(0, arr.length + offset);
+        var r = arr.slice(offset, len === undefined || len === null ? undefined : offset + len);
+        if (preserve && !Array.isArray(arr)) {
+            var o = {}, keys = Object.keys(arr).slice(offset);
+            keys.forEach(function (k, i) { if (i < r.length) o[k] = r[i]; });
+            return o;
+        }
+        return r;
+    }
+    function array_push(arr) {
+        for (var i = 1; i < arguments.length; i++) arr.push(arguments[i]);
+        return arr.length;
+    }
+    function array_pop(arr) { return arr.length ? arr.pop() : null; }
+    function array_shift(arr) { return arr.length ? arr.shift() : null; }
+    function array_unshift(arr) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        arr.unshift.apply(arr, args);
+        return arr.length;
+    }
+    function in_array(needle, hay, strict) {
+        for (var i = 0; i < (hay || []).length; i++) {
+            if (strict ? hay[i] === needle : hay[i] == needle) return true;
+        }
+        return false;
+    }
+    function array_search(needle, hay, strict) {
+        for (var i = 0; i < (hay || []).length; i++) {
+            if (strict ? hay[i] === needle : hay[i] == needle) return i;
+        }
+        return false;
+    }
+    function array_sum(arr) {
+        return array_values(arr || {}).reduce(function (a, b) { return a + (Number(b) || 0); }, 0);
+    }
+    function array_unique(arr) {
+        var seen = {}, r = [];
+        (arr || []).forEach(function (v) {
+            var k = typeof v + ':' + String(v);
+            if (!seen[k]) { seen[k] = 1; r.push(v); }
+        });
+        return r;
+    }
+    function array_flip(arr) {
+        var o = {};
+        (arr || []).forEach(function (v, i) { o[String(v)] = i; });
+        return o;
+    }
+    function array_combine(keys, values) {
+        var o = {};
+        keys.forEach(function (k, i) { o[k] = values[i]; });
+        return o;
+    }
+    function array_fill(start, num, value) {
+        var o = {};
+        for (var i = 0; i < num; i++) o[start + i] = value;
+        return o;
+    }
+    function array_fill_keys(keys, value) {
+        var o = {};
+        keys.forEach(function (k) { o[k] = value; });
+        return o;
+    }
+    function range(a, b, step) {
+        var r = [], i;
+        step = step || 1;
+        if (typeof a === 'string' && typeof b === 'string' && a.length === 1) {
+            for (i = a.charCodeAt(0); i <= b.charCodeAt(0); i += step) r.push(String.fromCharCode(i));
+            return r;
+        }
+        if (a <= b) for (i = a; i <= b; i += step) r.push(i);
+        else for (i = a; i >= b; i -= step) r.push(i);
+        return r;
+    }
+    function array_key_exists(key, obj) { return obj !== null && obj !== undefined && key in obj; }
+    function array_reverse(arr) {
+        if (Array.isArray(arr)) return arr.slice().reverse();
+        var keys = Object.keys(arr || {}).reverse(), o = {};
+        keys.forEach(function (k) { o[k] = arr[k]; });
+        return o;
+    }
+    function array_chunk(arr, size) {
+        var r = [];
+        for (var i = 0; i < arr.length; i += size) r.push(arr.slice(i, i + size));
+        return r;
+    }
+    function array_column(rows, col) {
+        return rows.map(function (r) { return r && r[col]; });
+    }
+    function sort(arr) {
+        if (Array.isArray(arr)) arr.sort(function (a, b) { return a > b ? 1 : a < b ? -1 : 0; });
+        return true;
+    }
+    function rsort(arr) { sort(arr); arr.reverse(); return true; }
+    function usort(arr, cb) { arr.sort(cb); return true; }
+    function ksort(obj) {
+        var keys = Object.keys(obj).sort(), o = {};
+        keys.forEach(function (k) { o[k] = obj[k]; });
+        Object.keys(obj).forEach(function (k) { delete obj[k]; });
+        keys.forEach(function (k) { obj[k] = o[k]; });
+        return true;
+    }
+    function array_walk(arr, cb) {
+        (arr || []).forEach(function (v, i) { cb(v, i); });
+        return true;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* json / regex / url                                                 */
+    /* ------------------------------------------------------------------ */
+    function json_encode(v, flags) {
+        var space = 0;
+        if (typeof flags === 'number' && (flags & 128)) space = 4;
+        try { return JSON.stringify(v, null, space); } catch (e) { return null; }
+    }
+    function json_decode(s, assoc) {
+        try { return JSON.parse(s); } catch (e) { return null; }
+    }
+
+    function phpPatternToRegExp(pattern, flags) {
+        if (pattern instanceof RegExp) return pattern;
+        var p = String(pattern);
+        var m = p.match(/^(.)[\s\S]*\1([gimsuyx]*)$/);
+        if (!m) return new RegExp(p, flags || '');
+        var body = p.substring(1, p.length - 1 - m[2].length);
+        var fl = (m[2] || '') + (flags || '');
+        fl = fl.replace(/[^gimsuy]/g, '');
+        body = body.replace(/\\A/g, '^').replace(/\\z/g, '$');
+        return new RegExp(body, fl);
+    }
+    function preg_match(pattern, subject, matches) {
+        var re = phpPatternToRegExp(pattern, '');
+        var m = re.exec(String(subject));
+        if (!m) { if (matches) { } return 0; }
+        if (matches) {
+            for (var i = 0; i < m.length; i++) matches[i] = m[i] === undefined ? '' : m[i];
+        }
+        return 1;
+    }
+    function preg_match_all(pattern, subject, matches, flags) {
+        var re = phpPatternToRegExp(pattern, 'g');
+        var all = [], m, count = 0;
+        while ((m = re.exec(String(subject))) !== null) {
+            all.push(m.slice());
+            count++;
+            if (m.index === re.lastIndex) re.lastIndex++;
+            if (count > 100000) break;
+        }
+        if (matches) {
+            if (flags === 'PREG_SET_ORDER' || flags === 2) {
+                all.forEach(function (row, i) { matches[i] = row; });
+            } else {
+                matches.length = 0;
+                for (var g = 0; g < (all[0] ? all[0].length : 0); g++) {
+                    matches[g] = all.map(function (row) { return row[g] === undefined ? '' : row[g]; });
+                }
+            }
+        }
+        return count;
+    }
+    function preg_replace(pattern, replacement, subject) {
+        var re = phpPatternToRegExp(pattern, 'g');
+        var rep = String(replacement);
+        if (Array.isArray(subject))
+            return subject.map(function (s) { return String(s).replace(re, rep); });
+        return String(subject).replace(re, rep);
+    }
+    function preg_split(pattern, subject, limit) {
+        var re = phpPatternToRegExp(pattern, 'g');
+        var r = String(subject).split(re);
+        if (limit && r.length > limit) {
+            var head = r.slice(0, limit - 1);
+            head.push(r.slice(limit - 1).join(''));
+            return head;
+        }
+        return r;
+    }
+    function preg_quote(s, delim) {
+        var r = String(s).replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+        return r;
+    }
+
+    function urlencode(s) {
+        return encodeURIComponent(String(s === null || s === undefined ? '' : s))
+            .replace(/!/g, '%21').replace(/'/g, '%27').replace(/\(/g, '%28')
+            .replace(/\)/g, '%29').replace(/\*/g, '%2A').replace(/%20/g, '+');
+    }
+    function rawurlencode(s) { return encodeURIComponent(String(s)); }
+    function urldecode(s) {
+        return decodeURIComponent(String(s).replace(/\+/g, ' '));
+    }
+    function rawurldecode(s) { return decodeURIComponent(String(s)); }
+
+    function http_build_query(obj, prefix) {
+        var parts = [];
+        var enc = function (k) { return encodeURIComponent(k).replace(/%20/g, '+'); };
+        function walk(o, p) {
+            Object.keys(o).forEach(function (k) {
+                var key = p ? p + '[' + k + ']' : k;
+                var v = o[k];
+                if (v !== null && typeof v === 'object') walk(v, key);
+                else parts.push(enc(key) + '=' + enc(v === null || v === undefined ? '' : v));
+            });
+        }
+        walk(obj || {}, prefix || '');
+        return parts.join('&');
+    }
+    function parse_url(u) {
+        var m = String(u).match(/^(?:([a-z][a-z0-9+.-]*):)?(?:\/\/([^\/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i);
+        if (!m) return false;
+        var r = {};
+        if (m[1]) r.scheme = m[1];
+        if (m[2]) {
+            var hp = m[2].split(':');
+            r.host = hp[0];
+            if (hp[1]) r.port = Number(hp[1]);
+        }
+        if (m[3]) r.path = m[3];
+        if (m[4] !== undefined) r.query = m[4];
+        if (m[5] !== undefined) r.fragment = m[5];
+        return r;
+    }
+
+    /* build $_GET / $_POST from "a[b][]=1" style keys */
+    function assignNested(root, key, value) {
+        var m = String(key).match(/^([^\[]*)((?:\[[^\]]*\])*)$/);
+        if (!m || !m[2]) { root[key] = value; return; }
+        var segs = [], re = /\[([^\]]*)\]/g, t;
+        while ((t = re.exec(m[2])) !== null) segs.push(t[1]);
+        var holder = root, name = m[1];
+        for (var i = 0; i < segs.length; i++) {
+            var seg = segs[i], last = (i === segs.length - 1);
+            var idx = /^\d+$/.test(seg) ? Number(seg) : -1;
+            if (seg === '') {
+                if (!Array.isArray(holder[name])) holder[name] = [];
+                if (last) { holder[name].push(value); return; }
+                holder = holder[name];
+                name = holder.length;
+                holder[name] = {};
+            } else if (idx >= 0) {
+                if (!Array.isArray(holder[name])) holder[name] = [];
+                if (last) { holder[name][idx] = value; return; }
+                holder = holder[name];
+                name = idx;
+                if (typeof holder[name] !== 'object' || holder[name] === null) holder[name] = {};
+            } else {
+                if (typeof holder[name] !== 'object' || holder[name] === null ||
+                    Array.isArray(holder[name])) holder[name] = {};
+                if (last) { holder[name][seg] = value; return; }
+                holder = holder[name];
+                name = seg;
+            }
+        }
+        holder[name] = value;
+    }
+    function parse_str(str) {
+        var o = {};
+        if (!str) return o;
+        String(str).split('&').forEach(function (pair) {
+            if (!pair) return;
+            var i = pair.indexOf('=');
+            var k = i < 0 ? pair : pair.substring(0, i);
+            var v = i < 0 ? '' : pair.substring(i + 1);
+            try { k = urldecode(k); v = urldecode(v); } catch (e) { }
+            assignNested(o, k, v);
+        });
+        return o;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* filesystem                                                         */
+    /* ------------------------------------------------------------------ */
+    function file_get_contents(path) {
+        var r = J.readFile(String(path));
+        return r === null ? false : r;
+    }
+    function file_put_contents(path, data) {
+        return J.writeFile(String(path), String(data));
+    }
+    function file_exists(path) { return J.exists(String(path)); }
+    function is_file(path) { return J.isFile(String(path)); }
+    function is_dir(path) { return J.isDir(String(path)); }
+    function filesize(path) { var s = J.size(String(path)); return s < 0 ? false : s; }
+    function filemtime(path) { var t = J.mtime(String(path)); return t === 0 ? false : t; }
+    function unlink(path) { return J.unlink(String(path)); }
+    function is_uploaded_file(path) { return J.isUpload(String(path)); }
+    function move_uploaded_file(from, to) {
+        if (!is_uploaded_file(from)) return false;
+        return rename(String(from), String(to));
+    }
+    function rename(a, b) { return J.rename(String(a), String(b)); }
+    function copy(a, b) { return J.copy(String(a), String(b)); }
+    function mkdir(path) { return J.mkdir(String(path)); }
+    function rmdir(path) { return J.rmdir(String(path)); }
+    function scandir(path) { return J.scandir(String(path)); }
+    function realpath(path) { return J.realpath(String(path)); }
+    function getcwd() { return J.getcwd(); }
+    function chdir(path) { return J.chdir(String(path)); }
+    function tempnam(dir, prefix) { return J.tempnam(dir || '', prefix || 'tmp'); }
+    function sys_get_temp_dir() { return J.tempDir(); }
+    function basename(path, suffix) {
+        var b = String(path).replace(/[\/\\]+$/, '').split(/[\/\\]/).pop();
+        if (suffix && b.slice(-suffix.length) === suffix) b = b.slice(0, -suffix.length);
+        return b;
+    }
+    function dirname(path, levels) {
+        levels = levels || 1;
+        var p = String(path).replace(/[\/\\]+$/, '');
+        for (var i = 0; i < levels; i++) {
+            var idx = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+            if (idx <= 0) return idx === 0 ? '/' : '.';
+            p = p.substring(0, idx);
+        }
+        return p;
+    }
+    function pathinfo(path) {
+        var b = basename(path);
+        var dot = b.lastIndexOf('.');
+        var ext = dot > 0 ? b.substring(dot + 1) : '';
+        return {
+            dirname: dirname(path),
+            basename: b,
+            extension: ext,
+            filename: dot > 0 ? b.substring(0, dot) : b
+        };
+    }
+    function glob(pattern) {
+        var dir = dirname(pattern), pat = basename(pattern);
+        var re = new RegExp('^' + pat.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+            .replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+        try {
+            return scandir(dir).filter(function (n) { return n !== '.' && n !== '..' && re.test(n); })
+                .map(function (n) { return (dir === '.' ? '' : dir + '/') + n; });
+        } catch (e) { return []; }
+    }
+    function file(path, flags) {
+        var c = file_get_contents(path);
+        if (c === false) return false;
+        var lines = c.match(/[^\n]*\n|[^\n]+/g) || [];
+        if (lines.length && lines[lines.length - 1] === '') lines.pop();
+        return flags && (flags & 2) ? lines.map(function (l) { return l.replace(/\r?\n$/, ''); }) : lines;
+    }
+    function readfile(path) {
+        var c = file_get_contents(path);
+        if (c === false) return false;
+        echo(c);
+        return c.length;
+    }
+    function fpassthru(h) {
+        var total = 0, chunk;
+        while ((chunk = J.fread(h, 8192)) !== null) { echo(chunk); total += chunk.length; }
+        return total;
+    }
+    function rewind(h) { return J.fseek(h, 0, 0); }
+    function fgets(h) {
+        var s = '';
+        while (true) {
+            var c = J.fread(h, 1);
+            if (c === null) return s === '' ? false : s;
+            s += c;
+            if (c === '\n') return s;
+        }
+    }
+    function fputs(h, s) { return J.fwrite(h, s); }
+
+    /* ------------------------------------------------------------------ */
+    /* date / time                                                        */
+    /* ------------------------------------------------------------------ */
+    function time() { return Math.floor(Date.now() / 1000); }
+    function microtime(asFloat) {
+        var t = Date.now() / 1000;
+        if (asFloat) return t;
+        var frac = t - Math.floor(t);
+        return frac.toFixed(8) + ' ' + Math.floor(t);
+    }
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+        'August', 'September', 'October', 'November', 'December'];
+    function date(fmt, ts) { return fmtDate(fmt, ts, false); }
+    function gmdate(fmt, ts) { return fmtDate(fmt, ts, true); }
+    function fmtDate(fmt, ts, utc) {
+        var d = ts === undefined ? new Date() : new Date(ts * 1000);
+        var Y = utc ? d.getUTCFullYear() : d.getFullYear();
+        var m = (utc ? d.getUTCMonth() : d.getMonth()) + 1;
+        var day = utc ? d.getUTCDate() : d.getDate();
+        var H = utc ? d.getUTCHours() : d.getHours();
+        var i = utc ? d.getUTCMinutes() : d.getMinutes();
+        var s = utc ? d.getUTCSeconds() : d.getSeconds();
+        var w = utc ? d.getUTCDay() : d.getDay();
+        var r = '';
+        for (var k = 0; k < fmt.length; k++) {
+            var c = fmt[k];
+            switch (c) {
+            case 'Y': r += Y; break;
+            case 'y': r += pad2(Y % 100); break;
+            case 'm': r += pad2(m); break;
+            case 'n': r += m; break;
+            case 'd': r += pad2(day); break;
+            case 'j': r += day; break;
+            case 'H': r += pad2(H); break;
+            case 'G': r += H; break;
+            case 'h': r += pad2(H % 12 === 0 ? 12 : H % 12); break;
+            case 'g': r += (H % 12 === 0 ? 12 : H % 12); break;
+            case 'i': r += pad2(i); break;
+            case 's': r += pad2(s); break;
+            case 'A': r += H < 12 ? 'AM' : 'PM'; break;
+            case 'a': r += H < 12 ? 'am' : 'pm'; break;
+            case 'D': r += DAYS[w].substring(0, 3); break;
+            case 'l': r += DAYS[w]; break;
+            case 'w': r += w; break;
+            case 'N': r += (w === 0 ? 7 : w); break;
+            case 'F': r += MONTHS[m - 1]; break;
+            case 'M': r += MONTHS[m - 1].substring(0, 3); break;
+            case 't': r += new Date(Y, m, 0).getDate(); break;
+            case 'L': r += ((Y % 4 === 0 && Y % 100 !== 0) || Y % 400 === 0) ? '1' : '0'; break;
+            case 'U': r += Math.floor(d.getTime() / 1000); break;
+            case 'c': r += date('Y-m-d\\TH:i:sP', ts); break;
+            case 'r': r += date('D, d M Y H:i:s O', ts); break;
+            case 'O': r += tzOffset(d); break;
+            case 'P': r += tzOffset(d, true); break;
+            case 'T': r += 'LOCAL'; break;
+            case 'e': r += 'UTC'; break;
+            case '\\': k++; if (k < fmt.length) r += fmt[k]; break;
+            default: r += c;
+            }
+        }
+        return r;
+    }
+    function tzOffset(d, colon) {
+        var off = -d.getTimezoneOffset();
+        var sign = off >= 0 ? '+' : '-';
+        var h = Math.floor(Math.abs(off) / 60), mi = Math.abs(off) % 60;
+        return sign + pad2(h) + (colon ? ':' : '') + pad2(mi);
+    }
+    function mktime(h, mi, s, mon, day, year) {
+        return Math.floor(new Date(year, mon - 1, day, h, mi, s).getTime() / 1000);
+    }
+    function strtotime(text, now) {
+        var base = now === undefined ? Math.floor(Date.now() / 1000) : now;
+        var s = String(text).trim().toLowerCase();
+        if (s === 'now' || s === '') return base;
+        if (s[0] === '@') return parseInt(s.substring(1), 10);
+        if (s === 'tomorrow') return base + 86400;
+        if (s === 'yesterday') return base - 86400;
+        var m = s.match(/^([+-]?\d+)\s*(second|minute|hour|day|week|month|year)s?$/);
+        if (m) {
+            var n = parseInt(m[1], 10);
+            var unit = { second: 1, minute: 60, hour: 3600, day: 86400, week: 604800, month: 2592000, year: 31536000 }[m[2]];
+            return base + n * unit;
+        }
+        var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ t](\d{2}):(\d{2})(?::(\d{2}))?)?\s*(.*)$/);
+        if (iso) {
+            var dt = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]),
+                Number(iso[4] || 0), Number(iso[5] || 0), Number(iso[6] || 0));
+            /* "2026-01-02 +1 day -2 hours" */
+            var rest = (iso[7] || '').trim();
+            if (rest) {
+                var unitMs = { second: 1000, minute: 60000, hour: 3600000,
+                               day: 86400000, week: 604800000 };
+                var rel = /([+-]?\d+)\s*(second|minute|hour|day|week)s?/g, rm;
+                var t2 = dt.getTime();
+                while ((rm = rel.exec(rest)) !== null)
+                    t2 += parseInt(rm[1], 10) * unitMs[rm[2]];
+                return Math.floor(t2 / 1000);
+            }
+            return Math.floor(dt.getTime() / 1000);
+        }
+        var t = Date.parse(text);
+        return isNaN(t) ? false : Math.floor(t / 1000);
+    }
+    function date_default_timezone_set(tz) { G.__jhp_timezone = String(tz); return true; }
+    function date_default_timezone_get() { return G.__jhp_timezone || 'UTC'; }
+    function sleep(sec) { J.sleep(Number(sec) * 1000); return 0; }
+    function usleep(us) { J.sleep(Number(us) / 1000); return null; }
+    function checkdate(m, d, y) {
+        return m >= 1 && m <= 12 && d >= 1 && d <= new Date(y, m, 0).getDate();
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* http                                                               */
+    /* ------------------------------------------------------------------ */
+    function header(line, replace) {
+        var s = String(line);
+        var i = s.indexOf(':');
+        if (i < 0) {
+            if (/^\s*HTTP\//.test(s)) {
+                var mm = s.match(/\s(\d{3})(\s|$)/);
+                if (mm) { J.status(Number(mm[1])); G.__jhp_status = Number(mm[1]); }
+                return true;
+            }
+            return false;
+        }
+        var name = s.substring(0, i).trim();
+        var value = s.substring(i + 1).trim();
+        /* PHP turns a bare Location: into a 302 */
+        if (name.toLowerCase() === 'location' && !G.__jhp_status) {
+            J.status(302);
+            G.__jhp_status = 302;
+        }
+        return J.header(name, value);
+    }
+    function headers_sent() { return J.headersSent(); }
+    function http_response_code(code) {
+        if (code === undefined) return G.__jhp_status || 200;
+        G.__jhp_status = code;
+        J.status(code);
+        return code;
+    }
+    function cookieOpts(expire, path, domain, secure, httponly) {
+        if (expire && typeof expire === 'object') {
+            var o = expire;
+            return { e: Number(o.expires || 0), p: o.path || '/', d: o.domain || '',
+                     s: !!o.secure, h: !!o.httponly, ss: o.samesite || '' };
+        }
+        return { e: typeof expire === 'number' ? expire : 0, p: path || '/', d: domain || '',
+                 s: !!secure, h: !!httponly, ss: '' };
+    }
+    function formatCookie(name, val, o) {
+        var c = String(name) + '=' + val;
+        if (o.e > 0) c += '; Expires=' + new Date(o.e * 1000).toUTCString();
+        c += '; Path=' + o.p;
+        if (o.d) c += '; Domain=' + o.d;
+        if (o.s) c += '; Secure';
+        if (o.h) c += '; HttpOnly';
+        if (o.ss) c += '; SameSite=' + o.ss;
+        return J.header('Set-Cookie', c);
+    }
+    function setcookie(name, value, expire, path, domain, secure, httponly) {
+        return formatCookie(name, encodeURIComponent(String(value === undefined ? '' : value)),
+                            cookieOpts(expire, path, domain, secure, httponly));
+    }
+    function setrawcookie(name, value, expire, path, domain, secure, httponly) {
+        return formatCookie(name, String(value === undefined ? '' : value),
+                            cookieOpts(expire, path, domain, secure, httponly));
+    }
+    function getallheaders() {
+        var o = {};
+        var server = G.$_SERVER || {};
+        Object.keys(server).forEach(function (k) {
+            if (k.indexOf('HTTP_') === 0)
+                o[k.substring(5).toLowerCase().replace(/(^|-)([a-z])/g, function (_, d, c) {
+                    return (d ? '-' : '') + c.toUpperCase();
+                })] = server[k];
+        });
+        return o;
+    }
+    function jhp_uname(mode) {
+        var u = J.uname();
+        if (mode === 's') return u.sysname;
+        if (mode === 'r') return u.release;
+        if (mode === 'm') return u.machine;
+        if (mode === 'n') return 'jhp';
+        return u.sysname + ' ' + u.machine + ' ' + u.release;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* sessions (file based, like PHP's default handler)                  */
+    /* ------------------------------------------------------------------ */
+    var sessId = null, sessData = null, sessDirty = false;
+
+    function sessionSavePath() {
+        var p = J.ini('jhp.session.save_path');
+        if (!p) p = J.tempDir();
+        return p;
+    }
+    function sessionFile(id) {
+        var sep = (sessionSavePath().slice(-1) === '/' || sessionSavePath().slice(-1) === '\\') ? '' : '/';
+        return sessionSavePath() + sep + 'jhp-sess-' + id;
+    }
+    function session_start() {
+        if (sessData) return true;
+        var name = J.ini('jhp.session.name') || 'JHPSESSID';
+        var cookie = G.$_COOKIE || {};
+        var id = cookie[name];
+        var fresh = !id || !/^[A-Za-z0-9]{16,64}$/.test(id);
+        if (fresh) {
+            id = J.randomHex(16);
+            var lifetime = Number(J.ini('jhp.session.cookie_lifetime') || 0);
+            setcookie(name, id, lifetime > 0 ? Math.floor(Date.now() / 1000) + lifetime : 0, '/');
+        }
+        sessId = id;
+        var raw = J.readFile(sessionFile(id));
+        try { sessData = raw ? JSON.parse(raw) : {}; } catch (e) { sessData = {}; }
+        if (!sessData || typeof sessData !== 'object') sessData = {};
+        G.$_SESSION = sessData;
+        return true;
+    }
+    function session_id(id) {
+        if (id !== undefined) { sessId = String(id); return sessId; }
+        return sessId || '';
+    }
+    function session_write_close() {
+        if (!sessData || !sessId) return true;
+        try { J.writeFile(sessionFile(sessId), JSON.stringify(sessData)); } catch (e) { }
+        sessDirty = false;
+        return true;
+    }
+    function session_destroy() {
+        if (sessId) { J.unlink(sessionFile(sessId)); }
+        sessData = null;
+        G.$_SESSION = {};
+        return true;
+    }
+    function session_unset() {
+        if (sessData) Object.keys(sessData).forEach(function (k) { delete sessData[k]; });
+        return true;
+    }
+    function session_regenerate_id() {
+        var id = J.randomHex(16);
+        if (sessId) J.unlink(sessionFile(sessId));
+        sessId = id;
+        var name = J.ini('jhp.session.name') || 'JHPSESSID';
+        setcookie(name, id, 0, '/');
+        session_write_close();
+        return true;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* misc                                                               */
+    /* ------------------------------------------------------------------ */
+    function exit_(code) {
+        var e = { __jhpExit: true, code: typeof code === 'number' ? code : (code ? 1 : 0) };
+        throw e;
+    }
+    function die_(code) { exit_(code); }
+
+    function getenv(name) {
+        var v = J.getenv(String(name));
+        return v === undefined ? false : v;
+    }
+    function putenv(s) {
+        var i = String(s).indexOf('=');
+        if (i < 0) return false;
+        return J.setenv(String(s).substring(0, i), String(s).substring(i + 1));
+    }
+    function memory_get_usage() {
+        var m = J.memory();
+        return m.memory_used_size;
+    }
+    function memory_get_peak_usage() {
+        var m = J.memory();
+        return m.malloc_size;
+    }
+    function md5_(s) { return J.md5(String(s)); }
+    function sha1_(s) { return J.sha1(String(s)); }
+    function crc32_(s) { return J.crc32(String(s)); }
+    function base64_encode(s) { return J.base64Encode(String(s)); }
+    function base64_decode(s) { return J.base64Decode(String(s)); }
+    function hash(algo, data) {
+        algo = String(algo).toLowerCase().replace(/-/g, '');
+        if (algo === 'md5') return J.md5(String(data));
+        if (algo === 'sha1') return J.sha1(String(data));
+        if (algo === 'sha256') return J.sha256(String(data));
+        return false;                      /* sha512 & co. are not built in */
+    }
+    function hash_hmac(algo, data, key) {
+        algo = String(algo).toLowerCase().replace(/-/g, '');
+        if (algo === 'md5') return J.hmacMd5(String(key), String(data));
+        if (algo === 'sha1') return J.hmacSha1(String(key), String(data));
+        if (algo === 'sha256') return J.hmacSha256(String(key), String(data));
+        return false;
+    }
+    function random_int(min, max) {
+        min = Math.ceil(min); max = Math.floor(max);
+        return Math.floor(Math.random() * (max - min + 1)) + min;
+    }
+    function random_bytes(n) {
+        var hex = J.randomHex(n);            /* n random bytes -> 2n hex chars */
+        return hex2bin(hex.substring(0, n * 2));
+    }
+    function uniqid(prefix, moreEntropy) {
+        var s = (prefix || '') + Date.now().toString(16);
+        if (moreEntropy) s += J.randomHex(4);
+        return s;
+    }
+    function password_hash(pw, algo, opts) {
+        var cost = (opts && opts.cost) || 10000;
+        var salt = J.randomHex(8);
+        var h = J.sha256(String(pw) + salt);
+        return '$jhp$' + cost + '$' + salt + '$' + h;
+    }
+    function password_verify(pw, hash) {
+        var parts = String(hash).split('$');
+        if (parts.length < 5) return false;
+        var salt = parts[3];
+        return J.sha256(String(pw) + salt) === parts[4];
+    }
+    function error_log(msg, type, dest) {
+        J.log(3, String(msg));
+        return true;
+    }
+    function trigger_error(msg, level) {
+        J.log(level === 256 ? 1 : 2, String(msg));
+        return true;
+    }
+    function function_exists(name) { return typeof G[name] === 'function'; }
+    function extension_loaded(name) {
+        return Array.isArray(G.__jhp_extensions) && G.__jhp_extensions.indexOf(String(name)) >= 0;
+    }
+    function get_loaded_extensions() { return Array.isArray(G.__jhp_extensions) ? G.__jhp_extensions.slice() : []; }
+    function flush_() { J.flush(); }
+
+    /* runtime include (only used for dynamic paths; literal ones are inlined) */
+    function include_(path) { return J.include(String(path)) ? 1 : 0; }
+    function include_once_(path) { return include_(path); }
+    function require_(path) {
+        var r = include_(path);
+        if (!r) throw new Error('require(): failed opening required \'' + path + '\'');
+        return r;
+    }
+    function require_once_(path) { return require_(path); }
+
+    /* ------------------------------------------------------------------ */
+    /* boot: build superglobals                                           */
+    /* ------------------------------------------------------------------ */
+    function boot() {
+        var qs = J.env('QUERY_STRING') || '';
+        var get = parse_str(qs);
+        var post = {};
+        var files = {};
+        var ct = String(J.contentType() || '').toLowerCase();
+        var method = String(J.env('REQUEST_METHOD') || 'GET').toUpperCase();
+
+        /* PHP only fills $_POST for bodied methods */
+        if (method !== 'POST' && method !== 'PUT') {
+            ct = '';
+        }
+        if (ct.indexOf('application/x-www-form-urlencoded') === 0) {
+            post = parse_str(J.rawBody());
+        } else if (ct.indexOf('multipart/form-data') === 0) {
+            var mp = J.multipart();
+            (mp.fields || []).forEach(function (pair) { assignNested(post, pair[0], pair[1]); });
+            (mp.files || []).forEach(function (pair) { assignNested(files, pair[0], pair[1]); });
+        }
+
+        /* $_SERVER mirrors the CGI environment plus a few derived entries */
+        var server = J.envAll ? J.envAll() : {};
+        server.REQUEST_METHOD = server.REQUEST_METHOD || 'GET';
+        if (!server.SERVER_PORT) server.SERVER_PORT = '0';
+        if (!server.REMOTE_ADDR) server.REMOTE_ADDR = '127.0.0.1';
+        if (!server.PHP_SELF) server.PHP_SELF = server.SCRIPT_NAME || server.SCRIPT_FILENAME || '';
+        if (!server.REQUEST_TIME) server.REQUEST_TIME = Math.floor(Date.now() / 1000);
+        if (!server.HTTP_HOST && server.SERVER_NAME) server.HTTP_HOST = server.SERVER_NAME;
+        if (!server.REQUEST_URI) {
+            server.REQUEST_URI = (server.SCRIPT_NAME || '/') + (qs ? ('?' + qs) : '');
+        }
+        G.$_SERVER = server;
+
+        G.$_GET = get;
+        G.$_POST = post;
+        G.$_FILES = files;
+        G.$_COOKIE = G.$_COOKIE || {};
+        Object.keys(G.$_COOKIE).forEach(function (k) {
+            var v = G.$_COOKIE[k];
+            if (typeof v === 'string') {
+                try { G.$_COOKIE[k] = decodeURIComponent(v.replace(/\+/g, ' ')); } catch (e) { /* keep */ }
+            }
+        });
+        G.$_SESSION = {};
+        var req = {};
+        Object.keys(get).forEach(function (k) { req[k] = get[k]; });
+        Object.keys(post).forEach(function (k) { req[k] = post[k]; });
+        Object.keys(G.$_COOKIE).forEach(function (k) { if (!(k in req)) req[k] = G.$_COOKIE[k]; });
+        G.$_REQUEST = req;
+
+        var auto = String(J.ini('jhp.session.auto_start') || '').toLowerCase();
+        if (auto === '1' || auto === 'on' || auto === 'true' || auto === 'yes')
+            session_start();
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* shutdown: flush buffers, persist sessions                          */
+    /* ------------------------------------------------------------------ */
+    var onceSeen = {};
+    function include_once(path) {
+        var k = String(path);
+        if (onceSeen[k]) return true;
+        onceSeen[k] = 1;
+        return J.include(k);
+    }
+    function require_once(path) { return include_once(path); }
+    J.includeOnce = include_once;
+
+    var shutdownFns = [];
+    function register_shutdown_function(fn) {
+        if (typeof fn === 'function') shutdownFns.push(fn);
+        return true;
+    }
+    function set_time_limit(sec) {
+        return J.setTimeLimit ? J.setTimeLimit(Number(sec) || 0) : true;
+    }
+    function ignore_user_abort() { return 0; }
+    function connection_aborted() { return 0; }
+    function hrtime(prev) {
+        var ns = (Date.now() % 1e9) * 1e6 + Math.floor(Math.random() * 1e6);
+        var t = [Math.floor(Date.now() / 1000), ns];
+        if (prev && prev[0] !== undefined) {
+            var d = (t[0] - prev[0]) * 1e9 + (t[1] - prev[1]);
+            if (d < 0) d = 0;
+            return [Math.floor(d / 1e9), d % 1e9];
+        }
+        return t;
+    }
+    function shuffle(arr) {
+        for (var i = arr.length - 1; i > 0; i--) {
+            var j = Math.floor(Math.random() * (i + 1));
+            var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+        }
+        return true;
+    }
+    function shutdown() {
+        while (shutdownFns.length) {
+            try { shutdownFns.shift()(); } catch (e) { }
+        }
+        while (bufStack.length) {
+            var top = bufStack.pop();
+            if (top.callback) out(String(top.callback(top.data, 2) || ''));
+            else out(top.data);
+        }
+        if (sessData && sessId) {
+            /* write + rename so concurrent workers never see a half file */
+            try {
+                var f = sessionFile(sessId);
+                var tmp = f + '.' + J.pid() + '.tmp';
+                J.writeFile(tmp, JSON.stringify(sessData));
+                J.rename(tmp, f);
+            } catch (e) { }
+        }
+        J.flush();
+    }
+
+
+    /* ------------------------------------------------------------------ */
+    /* compatibility helpers                                              */
+    /* ------------------------------------------------------------------ */
+    function addslashes(v) {
+        return String(v).replace(/[\\'"\u0000]/g, function (c) { return '\\' + c; });
+    }
+    function stripslashes(v) {
+        return String(v).replace(/\\(.)/g, '$1');
+    }
+    /* strtr(s, from, to) is a per-character map; strtr(s, pairs) prefers the
+       longest matching key at each position, like PHP */
+    function strtr(s, a, b) {
+        s = String(s);
+        if (b !== undefined) {
+            a = String(a); b = String(b);
+            var out = '';
+            for (var i = 0; i < s.length; i++) {
+                var p = a.indexOf(s.charAt(i));
+                out += (p >= 0 && p < b.length) ? b.charAt(p) : s.charAt(i);
+            }
+            return out;
+        }
+        var keys = Object.keys(a || {}).sort(function (x, y) { return y.length - x.length; });
+        if (!keys.length) return s;
+        var res = '';
+        for (var j = 0; j < s.length; ) {
+            var hit = null;
+            for (var k = 0; k < keys.length; k++) {
+                if (s.substr(j, keys[k].length) === keys[k]) { hit = keys[k]; break; }
+            }
+            if (hit !== null) { res += String(a[hit]); j += hit.length; }
+            else { res += s.charAt(j); j++; }
+        }
+        return res;
+    }
+    function chunk_split(body, len, end) {
+        body = String(body); len = Math.max(1, Number(len) || 76);
+        end = end === undefined ? '\r\n' : String(end);
+        var out = '';
+        for (var i = 0; i < body.length; i += len)
+            out += body.substr(i, len) + end;
+        return out;
+    }
+    function strpbrk(s, chars) {
+        s = String(s); chars = String(chars);
+        for (var i = 0; i < s.length; i++)
+            if (chars.indexOf(s.charAt(i)) >= 0) return s.substring(i);
+        return false;
+    }
+    function valuesOf(x) {
+        if (Array.isArray(x)) return x.slice();
+        var o = x || {};
+        return Object.keys(o).map(function (k) { return o[k]; });
+    }
+    function array_diff(a) {
+        var rest = Array.prototype.slice.call(arguments, 1).map(function (x) { return valuesOf(x); });
+        return valuesOf(a).filter(function (v) {
+            for (var i = 0; i < rest.length; i++)
+                for (var j = 0; j < rest[i].length; j++)
+                    if (String(rest[i][j]) === String(v)) return false;
+            return true;
+        });
+    }
+    function array_intersect(a) {
+        var rest = Array.prototype.slice.call(arguments, 1).map(function (x) { return valuesOf(x); });
+        return valuesOf(a).filter(function (v) {
+            for (var i = 0; i < rest.length; i++) {
+                var found = false;
+                for (var j = 0; j < rest[i].length; j++)
+                    if (String(rest[i][j]) === String(v)) { found = true; break; }
+                if (!found) return false;
+            }
+            return true;
+        });
+    }
+    function array_merge_recursive() {
+        var out = {};
+        for (var i = 0; i < arguments.length; i++) {
+            var src = arguments[i] || {};
+            Object.keys(src).forEach(function (k) {
+                if (out[k] === undefined) out[k] = src[k];
+                else if (typeof out[k] === 'object' && typeof src[k] === 'object')
+                    out[k] = array_merge_recursive(out[k], src[k]);
+                else out[k] = [].concat(out[k], src[k]);
+            });
+        }
+        return out;
+    }
+    function sort_by(arr, cmp, byKey) {
+        var keys = Object.keys(arr);
+        keys.sort(byKey ? function (x, y) { return cmp(String(x), String(y)); }
+                        : function (x, y) { return cmp(arr[x], arr[y]); });
+        var copy = {}, i;
+        for (i = 0; i < keys.length; i++) copy[keys[i]] = arr[keys[i]];
+        Object.keys(arr).forEach(function (k) { delete arr[k]; });
+        for (i = 0; i < keys.length; i++) arr[keys[i]] = copy[keys[i]];
+        return true;
+    }
+    function uasort(arr, cmp) { return sort_by(arr, cmp, false); }
+    function uksort(arr, cmp) { return sort_by(arr, cmp, true); }
+
+    /* serialize()/unserialize(): PHP's text format, so cached blobs written by
+       PHP-era code still read back.  Objects are flattened to arrays. */
+    function ser(v) {
+        if (v === null || v === undefined) return 'N;';
+        var t = typeof v;
+        if (t === 'boolean') return 'b:' + (v ? 1 : 0) + ';';
+        if (t === 'number') {
+            if (v === Math.floor(v) && isFinite(v)) return 'i:' + v + ';';
+            return 'd:' + String(v) + ';';
+        }
+        if (t === 'string') { var s = String(v); return 's:' + J.byteLength(s) + ':"' + s + '";'; }
+        if (t === 'object') {
+            var keys = Object.keys(v), out = 'a:' + keys.length + ':{';
+            for (var i = 0; i < keys.length; i++) {
+                var k = keys[i];
+                out += (/^-?\d+$/.test(k) ? 'i:' + k : 's:' + J.byteLength(k) + ':"' + k + '"') + ';';
+                out += ser(v[k]);
+            }
+            return out + '}';
+        }
+        return 'N;';
+    }
+    function serialize(v) { return ser(v); }
+    function unserialize(str) {
+        var s = String(str), i = 0;
+        function byteLenAt(pos) {
+            var c = s.charCodeAt(pos);
+            if (c < 0x80) return 1;
+            if (c < 0x800) return 2;
+            if (c >= 0xd800 && c <= 0xdbff) return 4;
+            return 3;
+        }
+        function rd() {
+            var t = s.charAt(i);
+            if (t === 'N') { i += 2; return null; }
+            if (t === 'b') { i += 2; var bv = s.charAt(i) === '1'; i += 2; return bv; }
+            if (t === 'i') {
+                i += 2; var e = s.indexOf(';', i);
+                var iv = parseInt(s.substring(i, e), 10); i = e + 1; return iv;
+            }
+            if (t === 'd') {
+                i += 2; var e2 = s.indexOf(';', i);
+                var dv = parseFloat(s.substring(i, e2)); i = e2 + 1; return dv;
+            }
+            if (t === 's') {
+                i += 2; var c1 = s.indexOf(':', i);
+                var len = parseInt(s.substring(i, c1), 10);
+                i = c1 + 2;                     /* skip :" */
+                var start = i, bytes = 0;
+                while (i < s.length && bytes < len) {
+                    bytes += byteLenAt(i);
+                    i += (s.charCodeAt(i) >= 0xd800 && s.charCodeAt(i) <= 0xdbff) ? 2 : 1;
+                }
+                var sv = s.substring(start, i);
+                i += 2;                         /* skip "; */
+                return sv;
+            }
+            if (t === 'a' || t === 'O') {
+                i += 2; var c2 = s.indexOf(':', i);
+                var n = parseInt(s.substring(i, c2), 10);
+                i = c2 + 2;                     /* skip :{ */
+                var obj = [];
+                for (var k = 0; k < n; k++) { var key = rd(); obj[key] = rd(); }
+                i++;                            /* skip } */
+                return obj;
+            }
+            throw new Error('unserialize(): malformed input at offset ' + i);
+        }
+        return rd();
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* export                                                             */
+    /* ------------------------------------------------------------------ */
+    var api = {
+        echo: echo, print: print,
+        var_dump: var_dump, print_r: print_r, var_export: var_export,
+        printf: printf, sprintf: sprintf, vprintf: printf,
+        ob_start: ob_start, ob_get_clean: ob_get_clean, ob_get_contents: ob_get_contents,
+        ob_get_level: ob_get_level, ob_end_clean: ob_end_clean, ob_end_flush: ob_end_flush,
+        ob_flush: ob_flush, flush: flush_,
+        is_array: is_array, is_string: is_string, is_int: is_int, is_integer: is_int,
+        is_float: is_float, is_double: is_float, is_bool: is_bool, is_null: is_null,
+        is_object: is_object, is_function: is_function, is_callable: is_callable,
+        is_numeric: is_numeric, is_scalar: is_scalar, isset: isset, empty: empty_,
+        gettype: gettype, intval: intval, floatval: floatval, doubleval: floatval,
+        strval: strval, boolval: boolval, settype: settype,
+        strlen: strlen, substr: substr, strpos: strpos, stripos: stripos, strrpos: strrpos,
+        strstr: strstr, str_replace: str_replace, str_ireplace: str_ireplace,
+        str_repeat: str_repeat, str_pad: str_pad, strtolower: strtolower,
+        strtoupper: strtoupper, ucfirst: ucfirst, lcfirst: lcfirst, ucwords: ucwords,
+        trim: trim, ltrim: ltrim, rtrim: rtrim, chop: rtrim,
+        explode: explode, implode: implode, join: implode,
+        str_contains: str_contains, str_starts_with: str_starts_with,
+        str_ends_with: str_ends_with, strrev: strrev, str_split: str_split,
+        substr_count: substr_count, nl2br: nl2br, htmlspecialchars: htmlspecialchars,
+        htmlentities: htmlentities, html_entity_decode: html_entity_decode,
+        strip_tags: strip_tags, bin2hex: bin2hex, hex2bin: hex2bin,
+        number_format: number_format, wordwrap: wordwrap,
+        count: count, sizeof: count, array_keys: array_keys, array_values: array_values,
+        array_merge: array_merge, array_map: array_map, array_filter: array_filter,
+        array_reduce: array_reduce, array_slice: array_slice, array_push: array_push,
+        array_pop: array_pop, array_shift: array_shift, array_unshift: array_unshift,
+        in_array: in_array, array_search: array_search, array_sum: array_sum,
+        array_unique: array_unique, array_flip: array_flip, array_combine: array_combine,
+        array_fill: array_fill, array_fill_keys: array_fill_keys, range: range,
+        array_key_exists: array_key_exists, array_reverse: array_reverse,
+        array_chunk: array_chunk, array_column: array_column, sort: sort, rsort: rsort,
+        usort: usort, ksort: ksort, array_walk: array_walk,
+        json_encode: json_encode, json_decode: json_decode,
+        preg_match: preg_match, preg_match_all: preg_match_all, preg_replace: preg_replace,
+        preg_split: preg_split, preg_quote: preg_quote,
+        urlencode: urlencode, rawurlencode: rawurlencode, urldecode: urldecode,
+        rawurldecode: rawurldecode, http_build_query: http_build_query,
+        parse_url: parse_url, parse_str: parse_str,
+        file_get_contents: file_get_contents, file_put_contents: file_put_contents,
+        file_exists: file_exists, is_file: is_file, is_dir: is_dir, filesize: filesize,
+        filemtime: filemtime, unlink: unlink, rename: rename, copy: copy, mkdir: mkdir,
+        is_uploaded_file: is_uploaded_file, move_uploaded_file: move_uploaded_file,
+        rmdir: rmdir, scandir: scandir, realpath: realpath, getcwd: getcwd, chdir: chdir,
+        tempnam: tempnam, sys_get_temp_dir: sys_get_temp_dir, basename: basename,
+        dirname: dirname, pathinfo: pathinfo, glob: glob, file: file, readfile: readfile,
+        fopen: J.fopen, fread: J.fread, fwrite: J.fwrite, fclose: J.fclose,
+        fseek: J.fseek, ftell: J.ftell, feof: J.feof, fflush: function () { return true; },
+        fpassthru: fpassthru, rewind: rewind, fgets: fgets, fputs: fputs, fput: fputs,
+        time: time, microtime: microtime, date: date, gmdate: gmdate, mktime: mktime,
+        strtotime: strtotime, checkdate: checkdate,
+        date_default_timezone_set: date_default_timezone_set,
+        date_default_timezone_get: date_default_timezone_get,
+        sleep: sleep, usleep: usleep,
+        header: header, headers_sent: headers_sent, http_response_code: http_response_code,
+        setcookie: setcookie, setrawcookie: setrawcookie, getallheaders: getallheaders,
+        jhp_uname: jhp_uname,
+        session_start: session_start, session_id: session_id,
+        session_write_close: session_write_close, session_destroy: session_destroy,
+        session_unset: session_unset, session_regenerate_id: session_regenerate_id,
+        exit: exit_, die: die_,
+        getenv: getenv, putenv: putenv,
+        memory_get_usage: memory_get_usage, memory_get_peak_usage: memory_get_peak_usage,
+        array_pad: array_pad, array_product: array_product, array_rand: array_rand,
+        array_splice: array_splice, asort: asort, arsort: arsort, ksort: ksort,
+        krsort: krsort, reset: reset, current: current, key: key, next: next,
+        prev: prev, end: end, chr: chr, ord: ord, strcmp: strcmp, strncmp: strncmp,
+        strcasecmp: strcasecmp, strncasecmp: strncasecmp, stristr: stristr,
+        quotemeta: quotemeta, levenshtein: levenshtein, similar_text: similar_text,
+        soundex: soundex, gmmktime: gmmktime, getmypid: getmypid, ini_get: ini_get,
+        ini_set: ini_set, session_name: session_name, flock: flock,
+        md5: md5_, sha1: sha1_, crc32: crc32_, hash: hash, hash_hmac: hash_hmac,
+        md5_file: md5_file, sha1_file: sha1_file, hash_equals: hash_equals,
+        bin2hex: bin2hex, hex2bin: hex2bin, jhpinfo: jhpinfo,
+        array_is_list: array_is_list, array_key_first: array_key_first,
+        array_key_last: array_key_last, vsprintf: vsprintf,
+        json_last_error: json_last_error, json_last_error_msg: json_last_error_msg,
+        serialize: serialize, unserialize: unserialize, addslashes: addslashes,
+        stripslashes: stripslashes, strtr: strtr, chunk_split: chunk_split,
+        strpbrk: strpbrk, array_diff: array_diff, array_intersect: array_intersect,
+        array_merge_recursive: array_merge_recursive, uasort: uasort, uksort: uksort,
+        preg_grep: preg_grep, header_remove: header_remove,
+        base64_encode: base64_encode, base64_decode: base64_decode,
+        random_int: random_int, random_bytes: random_bytes, uniqid: uniqid,
+        password_hash: password_hash, password_verify: password_verify,
+        error_log: error_log, trigger_error: trigger_error,
+        function_exists: function_exists, extension_loaded: extension_loaded,
+        get_loaded_extensions: get_loaded_extensions,
+        array: array,
+        round: round, floor: floor, ceil: ceil, abs: abs, pow: pow, sqrt: sqrt,
+        fmod: fmod, pi: pi, is_nan: is_nan, is_finite: is_finite,
+        max: max, min: min, rand: rand, mt_rand: mt_rand, mt_srand: mt_srand,
+        decbin: decbin, bindec: bindec, dechex: dechex, hexdec: hexdec,
+        decoct: decoct, octdec: octdec, base_convert: base_convert,
+        str_word_count: str_word_count, gethostname: gethostname, php_uname: php_uname,
+        define: define, defined: defined, constant: constant,
+        register_shutdown_function: register_shutdown_function,
+        set_time_limit: set_time_limit, ignore_user_abort: ignore_user_abort,
+        connection_aborted: connection_aborted, hrtime: hrtime, shuffle: shuffle,
+        include: include_, include_once: include_once_,
+        require: require_, require_once: require_once_
+    };
+
+    Object.keys(api).forEach(function (k) { G[k] = api[k]; });
+
+    G.JHP_EOL = '\n';
+    G.PHP_EOL = '\n';
+    G.PHP_INT_MAX = 9007199254740991;
+    G.JHP_OS = (J.uname().sysname || '').toLowerCase() === 'windows' ? 'WINNT' : 'Linux';
+    G.JHP_INT_MAX = 9007199254740991;
+    G.JHP_DEBUG = 0;
+    G.JHP_OS_FAMILY = G.JHP_OS === 'WINNT' ? 'Windows' : 'Linux';
+
+    /* common PHP constants, so straight ports of PHP code keep working */
+    G.FILE_USE_INCLUDE_PATH = 1; G.FILE_IGNORE_NEW_LINES = 2;
+    G.FILE_SKIP_EMPTY_LINES = 4; G.FILE_APPEND = 8;
+    G.LOCK_SH = 1; G.LOCK_EX = 2; G.LOCK_UN = 3;
+    G.SORT_REGULAR = 0; G.SORT_NUMERIC = 1; G.SORT_STRING = 2;
+    G.SORT_DESC = 3; G.SORT_ASC = 4; G.SORT_FLAG_CASE = 8;
+    G.COUNT_NORMAL = 0; G.COUNT_RECURSIVE = 1;
+    G.ENT_NOQUOTES = 0; G.ENT_COMPAT = 2; G.ENT_QUOTES = 3; G.ENT_SUBSTITUTE = 8;
+    G.JSON_PRETTY_PRINT = 128; G.JSON_UNESCAPED_SLASHES = 64;
+    G.JSON_UNESCAPED_UNICODE = 256; G.JSON_THROW_ON_ERROR = 4194304;
+    G.PATH_SEPARATOR = G.JHP_OS === 'WINNT' ? ';' : ':';
+    G.DIRECTORY_SEPARATOR = G.JHP_OS === 'WINNT' ? '\\' : '/';
+    G.PHP_OS = G.JHP_OS;
+    G.PHP_OS_FAMILY = G.JHP_OS_FAMILY;
+    G.PHP_INT_SIZE = 8; G.PHP_FLOAT_EPSILON = Number.EPSILON;
+    G.PHP_FLOAT_MAX = Number.MAX_VALUE; G.PHP_FLOAT_MIN = 5e-324; G.PHP_FLOAT_DIG = 15;
+    G.M_PI = Math.PI; G.M_E = Math.E; G.M_SQRT2 = Math.SQRT2;
+    G.M_LN2 = Math.LN2; G.M_LN10 = Math.LN10;
+    G.M_LOG2E = Math.LOG2E; G.M_LOG10E = Math.LOG10E;
+    G.M_PI_2 = Math.PI / 2; G.M_PI_4 = Math.PI / 4;
+    G.M_1_PI = 1 / Math.PI; G.M_2_PI = 2 / Math.PI; G.M_SQRT1_2 = Math.SQRT1_2;
+    G.E_ALL = 32767; G.E_ERROR = 1; G.E_WARNING = 2; G.E_PARSE = 4;
+    G.E_NOTICE = 8; G.E_STRICT = 2048; G.E_DEPRECATED = 8192;
+    G.PREG_PATTERN_ORDER = 1; G.PREG_SET_ORDER = 2;
+    G.PREG_OFFSET_CAPTURE = 256; G.PREG_SPLIT_NO_EMPTY = 1;
+    G.PREG_SPLIT_DELIM_CAPTURE = 2;
+    G.STR_PAD_LEFT = 0; G.STR_PAD_RIGHT = 1; G.STR_PAD_BOTH = 2;
+    G.ARRAY_FILTER_USE_BOTH = 1; G.ARRAY_FILTER_USE_KEY = 2;
+    G.CASE_LOWER = 0; G.CASE_UPPER = 1;
+
+    /* the small constant set PHP scripts reach for most often */
+    var constants = {
+        STR_PAD_LEFT: 0, STR_PAD_RIGHT: 1, STR_PAD_BOTH: 2,
+        SORT_REGULAR: 0, SORT_NUMERIC: 1, SORT_STRING: 2,
+        COUNT_NORMAL: 0, COUNT_RECURSIVE: 1,
+        ENT_QUOTES: 3, ENT_COMPAT: 2, ENT_NOQUOTES: 0,
+        JSON_HEX_TAG: 1, JSON_HEX_AMP: 2, JSON_HEX_APOS: 4, JSON_HEX_QUOT: 8,
+        JSON_PRETTY_PRINT: 128, JSON_UNESCAPED_SLASHES: 64, JSON_UNESCAPED_UNICODE: 256,
+        FILE_APPEND: 8, LOCK_EX: 2, LOCK_SH: 1, LOCK_UN: 3,
+        SEEK_SET: 0, SEEK_CUR: 1, SEEK_END: 2,
+        PATHINFO_DIRNAME: 1, PATHINFO_BASENAME: 2, PATHINFO_EXTENSION: 4,
+        PATHINFO_FILENAME: 8,
+        M_PI: Math.PI, M_E: Math.E, M_SQRT2: Math.SQRT2,
+        NAN: NaN, INF: Infinity
+    };
+    Object.keys(constants).forEach(function (k) { G[k] = constants[k]; });
+
+    /* var_dump / print_r are defined separately because they close over out() */
+    function var_dump() {
+        for (var i = 0; i < arguments.length; i++)
+            out(dumpValue(arguments[i], 0) + '\n');
+    }
+    function dumpValue(v, depth) {
+        var pad = str_repeat('  ', depth);
+        if (v === null || v === undefined) return pad + 'NULL';
+        if (typeof v === 'boolean') return pad + 'bool(' + (v ? 'true' : 'false') + ')';
+        if (typeof v === 'number') return pad + (is_int(v) ? 'int(' + v + ')' : 'float(' + v + ')');
+        if (typeof v === 'string') return pad + 'string(' + v.length + ') "' + v + '"';
+        if (Array.isArray(v)) {
+            var s = pad + 'array(' + v.length + ') {\n';
+            v.forEach(function (item, i) {
+                s += pad + '  [' + i + ']=>\n' + dumpValue(item, depth + 1) + '\n';
+            });
+            return s + pad + '}';
+        }
+        if (typeof v === 'function') return pad + 'object(Closure)';
+        var o = pad + 'object(' + (v.constructor ? v.constructor.name : 'Object') + ') {\n';
+        Object.keys(v).forEach(function (k) {
+            o += pad + '  ["' + k + '"]=>\n' + dumpValue(v[k], depth + 1) + '\n';
+        });
+        return o + pad + '}';
+    }
+    function print_r(v) {
+        var r = printValue(v, 0);
+        if (arguments.length > 1 && arguments[1] === true) return r;
+        out(r + '\n');
+        return true;
+    }
+    function printValue(v, depth) {
+        var pad = str_repeat('    ', depth);
+        if (v === null || v === undefined) return pad;
+        if (typeof v !== 'object') return pad + String(v);
+        var s = pad + '(\n';
+        Object.keys(v).forEach(function (k) {
+            var item = v[k];
+            if (item !== null && typeof item === 'object') s += pad + '    [' + k + '] => ' + printValue(item, depth + 1) + '\n';
+            else s += pad + '    [' + k + '] => ' + String(item) + '\n';
+        });
+        return s + pad + ')';
+    }
+    function var_export(v, ret) {
+        var s = exportValue(v, 0);
+        if (ret) return s;
+        out(s);
+        return null;
+    }
+    function exportValue(v, depth) {
+        var pad = str_repeat('  ', depth);
+        if (v === null || v === undefined) return 'NULL';
+        if (typeof v === 'boolean') return v ? 'true' : 'false';
+        if (typeof v === 'number') return String(v);
+        if (typeof v === 'string') return "'" + v.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+        if (Array.isArray(v)) {
+            var s = 'array (\n';
+            v.forEach(function (item, i) {
+                s += pad + '  ' + i + ' => ' + exportValue(item, depth + 1) + ',\n';
+            });
+            return s + pad + ')';
+        }
+        var o = 'array (\n';
+        Object.keys(v).forEach(function (k) {
+            o += pad + "  '" + k + "' => " + exportValue(v[k], depth + 1) + ',\n';
+        });
+        return o + pad + ')';
+    }
+
+
+
+    /* ---- maths: PHP exposes these as plain functions, JS only on Math ---- */
+    function round(v, precision) {
+        var m = Math.pow(10, precision || 0);
+        return Math.round(Number(v) * m) / m;
+    }
+    function floor(v) { return Math.floor(Number(v)); }
+    function ceil(v) { return Math.ceil(Number(v)); }
+    function abs(v) { return Math.abs(Number(v)); }
+    function pow(a, b) { return Math.pow(a, b); }
+    function sqrt(v) { return Math.sqrt(Number(v)); }
+    function fmod(a, b) { return Number(a) % Number(b); }
+    function pi() { return Math.PI; }
+    function is_nan(v) { return typeof v === 'number' && isNaN(v); }
+    function is_finite(v) { return typeof v === 'number' && isFinite(v); }
+    function _minmax(args, sign) {
+        var list;
+        if (args.length === 1 && args[0] !== null && typeof args[0] === 'object')
+            list = Object.keys(args[0]).map(function (k) { return args[0][k]; });
+        else
+            list = Array.prototype.slice.call(args);
+        if (!list.length)
+            return null;
+        var best = list[0];
+        for (var i = 1; i < list.length; i++) {
+            if ((Number(list[i]) - Number(best)) * sign > 0)
+                best = list[i];
+        }
+        return best;
+    }
+    function max() { return _minmax(arguments, 1); }
+    function min() { return _minmax(arguments, -1); }
+    function rand(a, b) {
+        if (a === undefined) return Math.floor(Math.random() * 2147483648);
+        if (b === undefined) { b = a; a = 0; }
+        a = Math.floor(Number(a)); b = Math.floor(Number(b));
+        return a + Math.floor(Math.random() * (b - a + 1));
+    }
+    function mt_rand(a, b) { return rand(a, b); }
+    function mt_srand() { return null; }
+    function decbin(n) { return (Number(n) >>> 0).toString(2); }
+    function bindec(s) { return parseInt(String(s), 2); }
+    function dechex(n) { return (Number(n) >>> 0).toString(16); }
+    function hexdec(s) { return parseInt(String(s), 16); }
+    function decoct(n) { return (Number(n) >>> 0).toString(8); }
+    function octdec(s) { return parseInt(String(s), 8); }
+    function base_convert(s, from, to) { return parseInt(String(s), from).toString(to); }
+    function str_word_count(str) {
+        var m = String(str).match(/[A-Za-z\u00C0-\u024F']+/g);
+        return m ? m.length : 0;
+    }
+    function gethostname() { return J.uname().nodename || ''; }
+    function php_uname(mode) {
+        var u = J.uname();
+        switch (mode) {
+        case 's': return u.sysname;
+        case 'n': return u.nodename;
+        case 'r': return u.release;
+        case 'v': return u.version;
+        case 'm': return u.machine;
+        default: return u.sysname + ' ' + u.nodename + ' ' + u.release + ' ' + u.version + ' ' + u.machine;
+        }
+    }
+
+    /* ---- small gaps that PHP scripts rely on ---- */
+    /* PHP's array() construct with positional values; keyed pairs are written
+       with the normal JS object/array literal syntax instead */
+    function array() {
+        return Array.prototype.slice.call(arguments);
+    }
+    function md5_file(path) {
+        var data = file_get_contents(path);
+        return data === false ? false : J.md5(data);
+    }
+    function sha1_file(path) {
+        var data = file_get_contents(path);
+        return data === false ? false : J.sha1(data);
+    }
+    function hash_equals(a, b) {
+        a = String(a); b = String(b);
+        if (a.length !== b.length) return false;
+        var diff = 0;
+        for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+        return diff === 0;
+    }
+    function bin2hex(s) {
+        var out2 = '';
+        for (var i = 0; i < s.length; i++) {
+            var c = s.charCodeAt(i) & 0xff;
+            out2 += (c < 16 ? '0' : '') + c.toString(16);
+        }
+        return out2;
+    }
+    function hex2bin(h) {
+        h = String(h);
+        if (h.length % 2) return false;
+        var r = '';
+        for (var i = 0; i < h.length; i += 2) r += String.fromCharCode(parseInt(h.substr(i, 2), 16));
+        return r;
+    }
+    function array_is_list(a) {
+        if (!Array.isArray(a)) return false;
+        return true;
+    }
+    function array_key_first(a) {
+        var k = Object.keys(a);
+        return k.length ? k[0] : null;
+    }
+    function array_key_last(a) {
+        var k = Object.keys(a);
+        return k.length ? k[k.length - 1] : null;
+    }
+    function vsprintf(fmt, args) {
+        return sprintf.apply(null, [fmt].concat(args));
+    }
+    function json_last_error() { return 0; }
+    function json_last_error_msg() { return 'No error'; }
+    function preg_grep(pattern, input) {
+        var r = {};
+        var re = pattern instanceof RegExp ? pattern : new RegExp(pattern);
+        Object.keys(input).forEach(function (k) {
+            if (re.test(String(input[k]))) r[k] = input[k];
+        });
+        return r;
+    }
+    function header_remove(name) { J.headerRemove(name === undefined ? null : String(name)); return null; }
+    function jhpinfo() {
+        out('JHP ' + JHP_VERSION + ' (' + JHP_BUILD + ')\n');
+        out('PHP-like runtime on QuickJS\n\n');
+        out('Configuration\n');
+        out('  extension_dir => ' + J.ini('jhp.extension_dir') + '\n');
+        out('  include_path  => ' + J.ini('jhp.include_path') + '\n');
+        out('  max_execution_time => ' + J.ini('jhp.max_execution_time') + '\n');
+        out('  memory_limit  => ' + J.ini('jhp.memory_limit') + '\n');
+        out('  display_errors => ' + J.ini('jhp.display_errors') + '\n');
+        out('  error_log     => ' + J.ini('jhp.error_log') + '\n');
+        out('Extensions\n');
+        get_loaded_extensions().forEach(function (m) { out('  ' + m + '\n'); });
+        out('Environment\n');
+        Object.keys(G.$_SERVER || {}).sort().forEach(function (k) {
+            out('  ' + k + ' => ' + G.$_SERVER[k] + '\n');
+        });
+        return null;
+    }
+
+
+    /* ------------------------------------------------------------------ */
+    /* PHP compatibility pack: the odds and ends scripts reach for         */
+    /* ------------------------------------------------------------------ */
+    function array_pad(a, size, value) {
+        var out2 = a.slice ? a.slice() : Object.assign({}, a);
+        var n = Math.abs(size) - (a.length || 0);
+        for (var i = 0; i < n; i++) {
+            if (size > 0) out2.push(value); else out2.unshift(value);
+        }
+        return out2;
+    }
+    function array_product(a) {
+        return Object.keys(a).reduce(function (p, k) { return p * Number(a[k]); }, 1);
+    }
+    function array_rand(a, n) {
+        var keys = Object.keys(a);
+        if (n === undefined || n === 1) return keys[Math.floor(Math.random() * keys.length)];
+        keys.sort(function () { return Math.random() - 0.5; });
+        return keys.slice(0, n);
+    }
+    function array_splice(a, offset, len, replacement) {
+        offset = offset || 0;
+        if (offset < 0) offset = Math.max(0, a.length + offset);
+        if (len === undefined) len = a.length - offset;
+        var removed = a.splice.apply(a, [offset, len].concat(replacement === undefined ? [] : [].concat(replacement)));
+        return removed;
+    }
+    function _sortedKeys(o, desc, byKey) {
+        var keys = Object.keys(o);
+        keys.sort(function (x, y) {
+            var a1 = byKey ? x : o[x], b1 = byKey ? y : o[y];
+            if (typeof a1 === 'number' && typeof b1 === 'number') return desc ? b1 - a1 : a1 - b1;
+            a1 = String(a1); b1 = String(b1);
+            return desc ? (a1 < b1 ? 1 : a1 > b1 ? -1 : 0) : (a1 < b1 ? -1 : a1 > b1 ? 1 : 0);
+        });
+        return keys;
+    }
+    function _rebuild(o, keys, keepKeys) {
+        var isArr = Array.isArray(o), out2 = isArr ? [] : {};
+        keys.forEach(function (k) {
+            if (isArr) out2.push(o[k]);
+            else out2[k] = o[k];
+        });
+        Object.keys(o).forEach(function (k) { delete o[k]; });
+        Object.keys(out2).forEach(function (k) { o[k] = out2[k]; });
+        return true;
+    }
+    function asort(a) { return _rebuild(a, _sortedKeys(a, false, false), false); }
+    function arsort(a) { return _rebuild(a, _sortedKeys(a, true, false), false); }
+    function ksort(a) { return _rebuild(a, _sortedKeys(a, false, true), true); }
+    function krsort(a) { return _rebuild(a, _sortedKeys(a, true, true), true); }
+
+    var arrayPtr = new WeakMap();
+    function _ptrState(a) {
+        var st = arrayPtr.get(a);
+        if (!st) { st = { keys: Object.keys(a), pos: 0 }; arrayPtr.set(a, st); }
+        return st;
+    }
+    function reset(a) { var st = _ptrState(a); st.keys = Object.keys(a); st.pos = 0; return current(a); }
+    function current(a) { var st = _ptrState(a); return st.keys.length ? a[st.keys[st.pos]] : false; }
+    function key(a) { var st = _ptrState(a); return st.keys.length ? st.keys[st.pos] : null; }
+    function next(a) { var st = _ptrState(a); st.pos = Math.min(st.pos + 1, st.keys.length); return current(a); }
+    function prev(a) { var st = _ptrState(a); st.pos = Math.max(st.pos - 1, 0); return current(a); }
+    function end(a) { var st = _ptrState(a); st.pos = Math.max(0, st.keys.length - 1); return current(a); }
+
+    function chr(n) { return String.fromCharCode(Number(n) & 0xff); }
+    function ord(s) { s = String(s); return s.length ? s.charCodeAt(0) & 0xff : 0; }
+    function strcmp(a, b) {
+        a = String(a); b = String(b);
+        return a === b ? 0 : (a < b ? -1 : 1);
+    }
+    function strncmp(a, b, n) { return strcmp(String(a).substr(0, n), String(b).substr(0, n)); }
+    function strcasecmp(a, b) { return strcmp(String(a).toLowerCase(), String(b).toLowerCase()); }
+    function strncasecmp(a, b, n) {
+        return strcmp(String(a).substr(0, n).toLowerCase(), String(b).substr(0, n).toLowerCase());
+    }
+    function stristr(h, n, before) {
+        h = String(h); n = String(n);
+        var i = h.toLowerCase().indexOf(n.toLowerCase());
+        if (i < 0) return false;
+        return before ? h.substr(0, i) : h.substr(i);
+    }
+    function quotemeta(s) { return String(s).replace(/([.\\+*?\[\]^$(){}=!<>|:\-#\/])/g, '\\$1'); }
+    function levenshtein(a, b) {
+        a = String(a); b = String(b);
+        var m = a.length, n = b.length, prevRow = [], i, j;
+        for (j = 0; j <= n; j++) prevRow[j] = j;
+        for (i = 1; i <= m; i++) {
+            var row = [i];
+            for (j = 1; j <= n; j++) {
+                var cost = a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1;
+                row[j] = Math.min(prevRow[j] + 1, row[j - 1] + 1, prevRow[j - 1] + cost);
+            }
+            prevRow = row;
+        }
+        return prevRow[n];
+    }
+    function similar_text(a, b, percent) {
+        a = String(a); b = String(b);
+        var m = a.length, n = b.length, dp = [], i, j;
+        for (i = 0; i <= m; i++) { dp[i] = []; for (j = 0; j <= n; j++) dp[i][j] = 0; }
+        for (i = 1; i <= m; i++)
+            for (j = 1; j <= n; j++)
+                dp[i][j] = a.charAt(i - 1) === b.charAt(j - 1) ? dp[i - 1][j - 1] + 1
+                                                              : Math.max(dp[i - 1][j], dp[i][j - 1]);
+        var common = dp[m][n];
+        if (percent) percent.value = (m + n) ? common * 200 / (m + n) : 0;
+        return common;
+    }
+    function soundex(s) {
+        s = String(s).toUpperCase().replace(/[^A-Z]/g, '');
+        if (!s) return '';
+        var map = { B: 1, F: 1, P: 1, V: 1, C: 2, G: 2, J: 2, K: 2, Q: 2, S: 2, X: 2, Z: 2,
+                    D: 3, T: 3, L: 4, M: 5, N: 5, R: 6 };
+        var out2 = s.charAt(0), last = map[s.charAt(0)] || 0;
+        for (var i = 1; i < s.length && out2.length < 4; i++) {
+            var code = map[s.charAt(i)] || 0;
+            if (code && code !== last) out2 += code;
+            last = code;
+        }
+        while (out2.length < 4) out2 += '0';
+        return out2;
+    }
+    function gmmktime(h, m, s2, mo, d, y) {
+        var dt = new Date(Date.UTC(y, mo - 1, d, h, m, s2));
+        return Math.floor(dt.getTime() / 1000);
+    }
+    function getmypid() { return J.pid(); }
+    function ini_get(k) { var v = J.ini(String(k)); return v === undefined ? false : v; }
+    function ini_set(k, v) {
+        var old = J.ini(String(k));
+        J.setIni(String(k), String(v));
+        return old === undefined ? false : old;
+    }
+    function session_name(n) {
+        var old = J.ini('jhp.session.name');
+        if (n !== undefined) J.setIni('jhp.session.name', String(n));
+        return old === undefined ? false : old;
+    }
+    function flock() { return false; }        /* advisory locks are not exposed */
+
+    /* user constants: define() / defined() / constant() */
+    var userConst = {};
+    function define(name, value) { userConst[String(name)] = value; return true; }
+    function defined(name) {
+        var n = String(name);
+        return Object.prototype.hasOwnProperty.call(userConst, n) || (n in G);
+    }
+    function constant(name) { return userConst[String(name)]; }
+
+    /* hooks used by the C side */
+    G.__jhp_boot = boot;
+    G.__jhp_shutdown = shutdown;
+})();

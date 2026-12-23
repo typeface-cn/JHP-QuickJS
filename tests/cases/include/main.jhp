@@ -1,0 +1,4 @@
+<?js
+var prefix = "include";
+include "part.jhp";
+js?>

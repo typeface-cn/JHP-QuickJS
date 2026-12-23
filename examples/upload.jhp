@@ -1,0 +1,14 @@
+<?js
+if ($_SERVER.REQUEST_METHOD === "POST") {
+    var f = isset($_FILES.file) ? $_FILES.file : null;
+    if (!f || f.error !== 0) {
+        echo "upload failed (code " + (f ? f.error : -1) + ")";
+    } else {
+        echo "received " + f.name + ", " + f.size + " bytes, type " + f.type;
+    }
+} else {
+    echo '<form method="post" enctype="multipart/form-data">';
+    echo '<input type="file" name="file"> <button>upload</button>';
+    echo '</form>';
+}
+js?>

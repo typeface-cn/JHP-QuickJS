@@ -1,0 +1,30 @@
+# ---------------------------------------------------------------------------
+# Apache 2.4 + jhp8apache2_4.dll
+#
+# copy jhp8apache2_4.dll and jhp8ts.dll next to httpd.exe, then add:
+# ---------------------------------------------------------------------------
+ServerRoot "C:/Apache24"
+Listen 8080
+
+LoadModule jhp8_module "C:/jhp/jhp8apache2_4.dll"
+
+# JHP owns *.jhp, Apache serves everything else
+AddType application/x-httpd-jhp .jhp
+<FilesMatch "\.jhp$">
+    SetHandler application/x-httpd-jhp
+</FilesMatch>
+
+DocumentRoot "C:/jhp/examples"
+<Directory "C:/jhp/examples">
+    Options FollowSymLinks
+    AllowOverride None
+    Require all granted
+</Directory>
+
+# where jhp.ini lives (optional: without it the module looks at %JHP_INI%,
+# then ./jhp.ini).  This directive is applied while httpd.conf is parsed, so
+# extension_dir / doc_root from that file are in effect for every request.
+JHPIniPath "C:/jhp/jhp.ini"
+
+ErrorLog "logs/error.log"
+LogLevel warn
