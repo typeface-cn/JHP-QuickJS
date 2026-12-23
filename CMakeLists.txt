@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.6 LANGUAGES C)
+project(jhp VERSION 0.9.7 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options

@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.9.7
+
+只加验证，不改运行时代码
+- 新增 `tools/fcgi_smoke.py`：自带的最小 FastCGI 客户端（BEGIN_REQUEST/PARAMS/STDIN，
+  读到 END_REQUEST 为止），用来证明 `jhp-fpm` 真的应答了，而不只是进程起来了。
+- `windows.yaml` 增加 “FastCGI smoke test (jhp-fpm)” 步骤：起 `jhp-fpm.exe -w 2`，
+  请求 `examples/hello.jhp` 并断言响应体含 `Hello, JHP`，结束后杀掉进程。ctest 覆盖的是
+  CLI 与嵌入 ABI，Windows 下 FPM 的线程 worker 此前没有任何测试。
+
 ## 0.9.6
 
 - `jhp8apache2_4.dll` 在 Visual Studio 生成器下落到了 `bin/Release/`：MODULE 库在 MSVC

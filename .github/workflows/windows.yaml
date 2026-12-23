@@ -81,6 +81,20 @@ jobs:
           & (Join-Path $PWD "build/bin/jhp.exe") -l (Join-Path $PWD "examples/hello.jhp")
           Write-Host "all expected binaries present"
 
+      # ctest exercises the CLI and the embed ABI; nginx-style traffic through
+      # jhp-fpm (worker threads on Windows) is only covered here.
+      - name: FastCGI smoke test (jhp-fpm)
+        shell: pwsh
+        run: |
+          $fpm = Start-Process -FilePath "build/bin/jhp-fpm.exe" -ArgumentList "-l","127.0.0.1:9123","-w","2","-c","build/bin/jhp.ini" -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            python tools/fcgi_smoke.py 127.0.0.1:9123 examples/hello.jhp "Hello, JHP"
+            if ($LASTEXITCODE -ne 0) { throw "jhp-fpm did not answer a FastCGI request" }
+          } finally {
+            Stop-Process -Id $fpm.Id -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Package
         shell: pwsh
         run: >
