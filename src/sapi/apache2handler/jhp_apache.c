@@ -72,8 +72,11 @@ static void import_request(jhp_request *jr, request_rec *r)
     jhp_request_set_env(jr, "REQUEST_METHOD", r->method ? r->method : "GET");
     jhp_request_set_env(jr, "QUERY_STRING", r->args ? r->args : "");
     jhp_request_set_env(jr, "REQUEST_URI", r->unparsed_uri ? r->unparsed_uri : "");
-    jhp_request_set_env(jr, "DOCUMENT_ROOT",
-                        r->document_root ? r->document_root : "");
+    {
+        /* request_rec has no document_root member: ask the core module */
+        const char *docroot = ap_document_root(r);
+        jhp_request_set_env(jr, "DOCUMENT_ROOT", docroot ? docroot : "");
+    }
     jhp_request_set_env(jr, "SERVER_NAME",
                         r->server && r->server->server_hostname ? r->server->server_hostname : "");
     snprintf(buf, sizeof(buf), "%d", r->server ? r->server->port : 80);

@@ -10,12 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _WIN32
-#  define JHP_TLS __declspec(thread)
-#else
-#  define JHP_TLS __thread
-#endif
-
 #define JHP_ARG_RING 8
 static JHP_TLS char *tls_ring[JHP_ARG_RING];
 static JHP_TLS int tls_pos = 0;

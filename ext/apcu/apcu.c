@@ -490,7 +490,6 @@ static int apcu_module_startup(void)
     {
         char buf[32];
         const char *v = NULL;
-        extern const char *jhp_ini_get(const char *, const char *);
         v = jhp_ini_get("jhp.apcu.shm_size", NULL);
         if (v && *v) {
             char *end = NULL;

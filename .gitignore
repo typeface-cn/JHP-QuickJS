@@ -14,3 +14,4 @@ third_party/apache/
 *.so
 *.dylib
 .DS_Store
+build-win/

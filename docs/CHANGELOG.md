@@ -1,5 +1,37 @@
 # 变更记录
 
+## 0.9.5
+
+Windows（MSVC）首轮 CI 失败修复
+- `jhp_getpid()` 在 `src/core/jhp_util.c` 里带 `JHP_API` 定义、在 `jhp_util.h` 里却没有，
+  MSVC 直接报 C2375（重定义，链接属性不同）。现在声明也带 `JHP_API`：它确实要跨 DLL
+  被 `jhp-fpm.exe` 调用。
+- `jhp_request.c` 用了 `getcwd()`/`_chdir()` 却没引 `<direct.h>`：MinGW 只是隐式声明告警，
+  MSVC 会当成未知函数。改成 `JHP_GETCWD` 宏 + `#include <direct.h>`，与 cli/embed 一致。
+- `tools/fetch_deps.py --apache` 只认 `VS17` 的链接，而 Apache Lounge 已经改发
+  `Win64-VS18.zip`，导致取不到头文件、`jhp8apache2_4.dll` 静默不编。现在按
+  `httpd-2.4.<ver>-<date>-Win64-VS<nn>.zip` 匹配，取版本号最大的一个。
+- 运行时 DLL 在 Windows 上强制 `PREFIX ""`：MinGW 原本会产出 `libjhp8ts.dll`，与
+  `jhp.exe`/扩展依赖的 `jhp8ts.dll` 不一致。
+- 扩展 DLL（`MODULE` 库）在 MinGW 下被 CMake 当成 `LIBRARY` 而非 `RUNTIME`，产物
+  落到 `build/ext` 而不是 `bin/ext`；现在两种输出目录都设到 `bin/ext`。
+
+- `jhp_apache.c` 里的 `r->document_root` 从来就不存在（Apache 2.4 没有这个成员），
+  该模块此前无法编译；改用 `ap_document_root(r)`。同时给模块补上
+  `LIBRARY_OUTPUT_DIRECTORY`，Linux 上不再落到构建根目录。
+- `__declspec(thread)` 被错误地按 `_WIN32` 判断：MinGW 定义 `_WIN32` 却**不支持**
+  `__declspec(thread)`，结果是每个 TLS 变量静默退化成进程级全局（`tls_rt`、
+  `tls_overlay`、ext 参数环全部串台）。现在统一到 `include/jhp_export.h` 的
+  `JHP_TLS`：MSVC 用 `__declspec(thread)`，GCC/MinGW 用 `__thread`。
+- `ext/apcu/apcu.c` 里手写的 `extern const char *jhp_ini_get(...)` 与头文件里的
+  `dllimport` 声明冲突（MinGW 警告、MSVC C4273），改用头文件声明。
+
+验证
+- 新增 MinGW-w64 交叉编译流程（`x86_64-w64-mingw32-gcc`），可在无 Windows 的机器上
+  产出全套 PE 文件：`jhp.exe`/`jhp-cgi.exe`/`jhp-fpm.exe`/`jhpdbg.exe`/`jhp-win.exe`、
+  `jhp8ts.dll`、`libjhp.dll`、`bin/ext/jhp_{apcu,mbstring,demo}.dll`。
+- `jhp8ts.dll` 导出 60 个 `jhp_*` 符号，`libjhp.dll` 仍只导出 6 个。
+
 ## 0.9.4
 
 缺陷修复

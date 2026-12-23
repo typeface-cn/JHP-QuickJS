@@ -67,12 +67,18 @@ def find_apache_zip_url():
     except Exception as exc:  # noqa: BLE001 - network problems are expected
         log("apache: cannot reach download index (%s)" % exc)
         return None
-    cands = re.findall(r'href="([^"]*VS17/binaries/httpd-2\.4\.[^"]*win64-VS17\.zip)"', html)
+    # Apache Lounge names the archives httpd-2.4.72-261209-Win64-VS18.zip and
+    # bumps the VS tag whenever they move to a newer toolset, so accept any
+    # VSxx and pick the newest version (then the newest toolset).
+    cands = re.findall(
+        r'href="([^"]*/binaries/httpd-2\.4\.(\d+)-\d+-[Ww]in64-[Vv][Ss](\d+)\.zip)"',
+        html)
     if not cands:
-        log("apache: no VS17 x64 build found on the index page")
+        log("apache: no win64 build found on the index page")
         return None
-    cands.sort()
-    url = cands[-1]
+    best = max(cands, key=lambda c: (int(c[1]), int(c[2])))
+    url = best[0]
+    log("apache: index offers httpd-2.4.%s (VS%s)" % (best[1], best[2]))
     if url.startswith("/"):
         url = "https://www.apachelounge.com" + url
     return url

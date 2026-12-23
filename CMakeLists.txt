@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.4 LANGUAGES C)
+project(jhp VERSION 0.9.5 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -118,7 +118,11 @@ target_include_directories(jhp_runtime
 target_link_libraries(jhp_runtime PRIVATE jhp_quickjs)
 if(WIN32)
     target_link_libraries(jhp_runtime PRIVATE bcrypt)
-    set_target_properties(jhp_runtime PROPERTIES OUTPUT_NAME "${JHP_LIB_NAME}")
+    # php.exe + php7.dll style split: the runtime dll must be jhp8ts.dll, not
+    # MinGW's default libjhp8ts.dll, so extensions and hosts always find it
+    set_target_properties(jhp_runtime PROPERTIES
+        OUTPUT_NAME "${JHP_LIB_NAME}"
+        PREFIX "")
 endif()
 
 # consumers of the shared runtime
@@ -203,7 +207,9 @@ if(JHP_BUILD_APACHE)
             endforeach()
         endif()
         set_target_properties(jhp8apache2_4 PROPERTIES
-            PREFIX "" OUTPUT_NAME "jhp8apache2_4")
+            PREFIX "" OUTPUT_NAME "jhp8apache2_4"
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
         list(APPEND JHP_TARGETS jhp8apache2_4)
     else()
         message(WARNING "Apache headers not found in ${JHP_APACHE_INCLUDE_DIR}; "

@@ -52,6 +52,24 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DJHP_BUILD_APACHE=ON
 ```
 
 找不到 `third_party/apache/include/httpd.h` 时 CMake 只打印警告并跳过该模块，其余产物照常生成。
+`fetch_deps.py` 会挑 Apache Lounge 上最新的 `httpd-2.4.x-…-Win64-VS*.zip`（站点换过
+VS 版本，脚本按版本号取最大，不写死 VS17）。
+
+### 交叉编译（Linux 上出 Windows 产物）
+
+没装 Windows 也能先验证一遍 PE 侧的代码：
+
+```bash
+sudo apt-get install -y mingw-w64
+cmake -S . -B build-win \
+  -DCMAKE_TOOLCHAIN_FILE=tools/mingw-w64.cmake \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build build-win -j
+ls build-win/bin                    # jhp*.exe、jhp8ts.dll、libjhp.dll
+```
+
+产物与 MSVC 版同名同布局，用来提前发现只有 Windows 分支才会暴露的编译问题
+（缺 `<direct.h>`、`getcwd` 不存在、DLL 命名不一致等）。发布仍以 MSVC 版为准。
 
 ### Linux / macOS
 

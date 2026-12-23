@@ -3,8 +3,12 @@
  * execution.  This is the layer every SAPI talks to.
  */
 #include <stdarg.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#  include <direct.h>          /* _getcwd/_chdir; MSVC has no getcwd() */
+#  define JHP_GETCWD _getcwd
+#else
 #  include <unistd.h>
+#  define JHP_GETCWD getcwd
 #endif
 #include "jhp_internal.h"
 
@@ -757,7 +761,7 @@ int jhp_request_execute(jhp_request *r, const char *filename)
         return -1;
     if (!jhp_path_is_abs(norm)) {
         char cwd[1024];
-        if (getcwd(cwd, sizeof(cwd))) {
+        if (JHP_GETCWD(cwd, sizeof(cwd))) {
             char *abs = jhp_path_join(cwd, norm);
             if (abs) {
                 char *clean = jhp_path_normalize(abs);
@@ -776,12 +780,12 @@ int jhp_request_execute(jhp_request *r, const char *filename)
     if (!r->vcwd) {
         char cwd[1024];
 #ifdef _WIN32
-        if (_getcwd(cwd, sizeof(cwd)))
+        if (JHP_GETCWD(cwd, sizeof(cwd)))
             r->cwd_before = jhp_xstrdup(cwd);
         if (dir && *dir && _chdir(dir) != 0)
             jhp_log(JHP_LOG_WARN, "cannot chdir to %s", dir);
 #else
-        if (getcwd(cwd, sizeof(cwd)))
+        if (JHP_GETCWD(cwd, sizeof(cwd)))
             r->cwd_before = jhp_xstrdup(cwd);
         if (dir && *dir && chdir(dir) != 0)
             jhp_log(JHP_LOG_WARN, "cannot chdir to %s", dir);

@@ -97,13 +97,8 @@ static void lock_init(void) { }
 #endif
 
 /* per-thread runtime ------------------------------------------------- */
-#ifdef _WIN32
-static __declspec(thread) JSRuntime *tls_rt = NULL;
-static __declspec(thread) jhp_request *tls_current = NULL;
-#else
-static __thread JSRuntime *tls_rt = NULL;
-static __thread jhp_request *tls_current = NULL;
-#endif
+static JHP_TLS JSRuntime *tls_rt = NULL;
+static JHP_TLS jhp_request *tls_current = NULL;
 
 JSRuntime *jhp_engine_runtime(void)
 {

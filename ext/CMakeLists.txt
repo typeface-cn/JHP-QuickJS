@@ -14,10 +14,15 @@ foreach(ext apcu mbstring demo)
         OUTPUT_NAME "jhp_${ext}"
         POSITION_INDEPENDENT_CODE ON)
     if(WIN32)
+        # MSVC classifies a MODULE library as RUNTIME, MinGW as LIBRARY: set
+        # both so the dll always lands in bin/ext next to the runtime
         set_target_properties(jhp_${ext} PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/ext"
             RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin/ext"
-            RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin/ext")
+            RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin/ext"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/ext"
+            LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin/ext"
+            LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin/ext")
     else()
         set_target_properties(jhp_${ext} PROPERTIES
             LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/ext")

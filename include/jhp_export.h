@@ -24,6 +24,16 @@
 #  define JHP_LOCAL __attribute__((visibility("hidden")))
 #endif
 
+/* Thread-local storage.  MSVC spells it __declspec(thread); GCC (including
+   MinGW-w64, which needs the -posix thread model for this) spells it __thread.
+   Testing _WIN32 here would be wrong: MinGW defines _WIN32 but ignores
+   __declspec(thread), silently turning every TLS variable into a global. */
+#if defined(_MSC_VER)
+#  define JHP_TLS __declspec(thread)
+#else
+#  define JHP_TLS __thread
+#endif
+
 #define JHP_MODULE_ENTRY_SYMBOL "jhp_module_entry"
 
 /* MSVC has no strcasecmp/strncasecmp/strdup: map them once, here */

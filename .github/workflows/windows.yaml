@@ -35,10 +35,11 @@ jobs:
       - name: Fetch dependencies
         run: python tools/fetch_deps.py
 
-      # Apache httpd headers + import libraries are optional: when they are
-      # missing CMake just skips jhp8apache2_4.dll.
-      - name: Fetch Apache httpd (optional)
-        continue-on-error: true
+      # Apache Lounge publishes httpd headers + import libraries; the module
+      # jhp8apache2_4.dll is part of the release, so this step must succeed.
+      # (CMake still degrades gracefully if the headers are absent, which is
+      # what a local build without network will do.)
+      - name: Fetch Apache httpd
         run: python tools/fetch_deps.py --apache
 
       - name: Configure
@@ -57,15 +58,28 @@ jobs:
 
       # ctest already loads libjhp through embed_host; make the artifacts that a
       # host needs explicit, so a broken embed build fails the run loudly.
-      - name: Verify embedding ABI
+      - name: Verify artifacts
         shell: pwsh
         run: |
-          $dll = Join-Path $PWD "build/bin/libjhp.dll"
-          $imp = Join-Path $PWD "build/lib/libjhp.lib"
-          if (-not (Test-Path $dll)) { throw "libjhp.dll was not built" }
-          if (-not (Test-Path $imp)) { throw "libjhp.lib was not built" }
-          if (-not (Test-Path (Join-Path $PWD "build/bin/jhp8ts.dll"))) { throw "jhp8ts.dll was not built" }
-          Write-Host "libjhp.dll + jhp8ts.dll + libjhp.lib present"
+          # every file the release promises has to exist before we package
+          $need = @(
+            "build/bin/jhp.exe",
+            "build/bin/jhp-win.exe",
+            "build/bin/jhp-cgi.exe",
+            "build/bin/jhp-fpm.exe",
+            "build/bin/jhpdbg.exe",
+            "build/bin/jhp8ts.dll",
+            "build/bin/jhp8apache2_4.dll",
+            "build/bin/libjhp.dll",
+            "build/lib/libjhp.lib",
+            "build/bin/ext/jhp_apcu.dll",
+            "build/bin/ext/jhp_mbstring.dll",
+            "build/bin/ext/jhp_demo.dll")
+          $missing = $need | Where-Object { -not (Test-Path (Join-Path $PWD $_)) }
+          if ($missing) { throw ("missing build output: " + ($missing -join ", ")) }
+          & (Join-Path $PWD "build/bin/jhp.exe") -v
+          & (Join-Path $PWD "build/bin/jhp.exe") -l (Join-Path $PWD "examples/hello.jhp")
+          Write-Host "all expected binaries present"
 
       - name: Package
         shell: pwsh

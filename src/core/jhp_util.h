@@ -40,7 +40,7 @@ JHP_API char       *jhp_temp_dir(void);
 JHP_API int64_t     jhp_now_ms(void);
 int64_t     jhp_monotonic_ms(void);
 void        jhp_sleep_ms(int64_t ms);
-int         jhp_getpid(void);
+JHP_API int  jhp_getpid(void);
 
 int         jhp_utf8_strlen(const char *s, size_t len);
 /* decode one utf8 codepoint, returns bytes consumed (>=1) */

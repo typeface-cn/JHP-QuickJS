@@ -18,13 +18,8 @@ static int         g_overrides_ready = 0;
    to a per-thread overlay instead.  That keeps concurrent workers (FPM, the
    embed SAPI) from rehashing the shared table while others are reading it, and
    matches PHP, where ini_set() only affects the current request. */
-#ifdef _WIN32
-static __declspec(thread) jhp_table tls_overlay;
-static __declspec(thread) int       tls_overlay_ready = 0;
-#else
-static __thread jhp_table tls_overlay;
-static __thread int       tls_overlay_ready = 0;
-#endif
+static JHP_TLS jhp_table tls_overlay;
+static JHP_TLS int       tls_overlay_ready = 0;
 static jhp_log_fn  g_logger = NULL;
 static void       *g_logger_ud = NULL;
 static FILE       *g_log_file = NULL;
