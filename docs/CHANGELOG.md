@@ -1,5 +1,24 @@
 # 变更记录
 
+## 0.9.10
+
+QuickJS 不再 vendored：每次构建从官方源取最新版
+- 删除 `third_party/quickjs`（约 4.4 MB、55 个文件），仓库里只留自己的代码。
+- 新增 `tools/fetch_quickjs.py`：从 quickjs-ng 官方发布取源码。版本号通过
+  `releases/latest` 的 302 跳转解析（不碰 GitHub API，避免限流），失败时回退 `git ls-remote`，
+  再失败才用内置的 `v0.18.0`；下载走 `codeload`/`archive` 两个地址各重试三次，
+  解包后校验 `quickjs.c`/`quickjs.h`/`libregexp.c`/`libunicode.c`/`dtoa.c` 是否齐全，
+  并打印 `quickjs.h` 里的 `QJS_VERSION_*`。
+- CMake：配置阶段解析源码树并打印 `-- QuickJS 0.18.0 sources: …`；新增
+  `JHP_QUICKJS_VERSION`（tag 或 `master`）、`JHP_QUICKJS_CACHE`、`JHP_QUICKJS_DIR`、
+  `JHP_QUICKJS_FETCH`。缓存按版本命名，重复配置不重下；`master` 这类分支超过 24 小时自动刷新。
+- `tools/fetch_deps.py` 改成薄代理：默认取最新 QuickJS 并打印 `JHP_QUICKJS_DIR=…`，
+  `--quickjs TAG` 指定版本，`--skip-quickjs` 跳过；Apache 部分不变。
+- `windows.yaml` 的第一个依赖步骤改成 “Fetch dependencies (QuickJS)”，
+  构建用的版本直接出现在日志里，抓取失败也归因到这一步而不是 configure。
+- 上游漂移已验证：`v0.18.0` 与 `master`（HEAD）各编一轮，均 0 warning、18/18 通过。
+
+
 ## 0.9.9
 
 补上最后两个“只在 Windows 上存在”的验证，顺手清掉两条 MSVC 告警

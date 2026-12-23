@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""fetch_deps.py - prepare third_party/ for a JHP build.
+"""fetch_deps.py - everything a JHP build needs from the network.
 
-  python tools/fetch_deps.py                 # only make sure QuickJS is here
-  python tools/fetch_deps.py --apache        # also fetch httpd headers + libs
-  python tools/fetch_deps.py --apache-full   # ... and unpack the whole httpd
-                                             # tree (bin/httpd.exe) for a real
+  python tools/fetch_deps.py                 # newest QuickJS, print its path
+  python tools/fetch_deps.py --quickjs v0.18.0   # ... or one specific release
+  python tools/fetch_deps.py --apache        # httpd headers + import libs
+  python tools/fetch_deps.py --apache-full   # ... plus the whole httpd tree
+                                             # (bin/httpd.exe), for the real
                                              # LoadModule smoke test
   python tools/fetch_deps.py --apache --apache-zip C:\\downloads\\httpd.zip
 
-QuickJS (quickjs-ng) is vendored in the repository, so the default run is a
-no-op unless the directory is missing (for example in a shallow export).
+QuickJS is not vendored in the repository; the download itself lives in
+fetch_quickjs.py and is cached per version, so this is a thin wrapper that also
+handles httpd.  CMake runs the same script if you never call this one.
 """
 import argparse
 import os
@@ -22,10 +24,9 @@ import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-QUICKJS_DIR = os.path.join(ROOT, "third_party", "quickjs")
+FETCH_QUICKJS = os.path.join(ROOT, "tools", "fetch_quickjs.py")
 APACHE_DIR = os.path.join(ROOT, "third_party", "apache")
 APACHE_DIST = os.path.join(ROOT, "third_party", "apache-dist")
-QUICKJS_REPO = "https://github.com/quickjs-ng/quickjs.git"
 APACHE_INDEX = "https://www.apachelounge.com/download/"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) jhp-fetch-deps/1.0"
 
@@ -39,27 +40,20 @@ def log(msg):
     print("[fetch_deps] " + msg)
 
 
-def ensure_quickjs():
-    if os.path.isfile(os.path.join(QUICKJS_DIR, "quickjs.c")):
-        log("quickjs: already present")
-        return True
-    log("quickjs: cloning " + QUICKJS_REPO)
-    os.makedirs(os.path.dirname(QUICKJS_DIR), exist_ok=True)
-    tmp = QUICKJS_DIR + ".clone"
-    if os.path.isdir(tmp):
-        shutil.rmtree(tmp)
+def ensure_quickjs(version=None, dest=None):
+    """Download (or reuse) a QuickJS tree and report where it landed."""
+    cmd = [sys.executable, FETCH_QUICKJS, "--print-dir"]
+    if version:
+        cmd += ["--version", version]
+    if dest:
+        cmd += ["--dest", dest]
     try:
-        subprocess.check_call(["git", "clone", "--depth", "1", QUICKJS_REPO, tmp])
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
     except (OSError, subprocess.CalledProcessError) as exc:
-        log("quickjs: clone failed (%s)" % exc)
+        log("quickjs: fetch failed (%s)" % exc)
         return False
-    gitdir = os.path.join(tmp, ".git")
-    if os.path.isdir(gitdir):
-        shutil.rmtree(gitdir, ignore_errors=True)
-    if os.path.isdir(QUICKJS_DIR):
-        shutil.rmtree(QUICKJS_DIR)
-    os.rename(tmp, QUICKJS_DIR)
-    log("quickjs: vendored into third_party/quickjs")
+    log("quickjs: sources at " + out)
+    ensure_quickjs.path = out
     return True
 
 
@@ -171,6 +165,11 @@ def ensure_apache(zip_arg, full=False):
 
 def main():
     ap = argparse.ArgumentParser(description="fetch JHP build dependencies")
+    ap.add_argument("--quickjs", nargs="?", const="", default=None,
+                    metavar="TAG", help="QuickJS release to fetch (default: newest)")
+    ap.add_argument("--quickjs-dest", help="cache directory for QuickJS trees")
+    ap.add_argument("--skip-quickjs", action="store_true",
+                    help="do not touch QuickJS (build against JHP_QUICKJS_DIR)")
     ap.add_argument("--apache-full", action="store_true",
                     help="also unpack bin/httpd.exe (real LoadModule test)")
     ap.add_argument("--apache", action="store_true",
@@ -179,7 +178,11 @@ def main():
                     help="local zip or URL of an Apache Lounge httpd build")
     args = ap.parse_args()
 
-    ok = ensure_quickjs()
+    ok = True
+    if not args.skip_quickjs:
+        ok = ensure_quickjs(args.quickjs if args.quickjs else None, args.quickjs_dest)
+        if ok and getattr(ensure_quickjs, "path", ""):
+            print("JHP_QUICKJS_DIR=" + ensure_quickjs.path)
     if args.apache or args.apache_full:
         ok = ensure_apache(args.apache_zip, full=args.apache_full) and ok
     if not ok:

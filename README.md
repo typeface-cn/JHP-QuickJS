@@ -30,14 +30,15 @@ js?>
   任一依赖改动即失效；错误行号映射回模板行号。
 - **PHP 风格的 include**：字面量路径（以及 `__DIR__ + '/x.jhp'` 这类常量表达式）在编译期内联并共享作用域，
   `__FILE__` / `__DIR__` / `__LINE__` 在编译期替换，`include_once` / `require_once` 只执行一次。
-- **零外部依赖**：QuickJS 源码已 vendored 在 `third_party/quickjs`，Windows 上只需要 MSVC + CMake。
+- **引擎随构建取最新**：QuickJS 不放进仓库，`cmake` 配置阶段从 quickjs-ng 官方发布
+  下载最新版源码（按版本缓存、可指定 tag、可指本地树），所以每次构建用的都是上游当前版本。
 
 ## 构建
 
 ### Windows（MSVC 2022）
 
 ```powershell
-python tools\fetch_deps.py            # QuickJS 已在仓库里时是空操作
+python tools\fetch_deps.py            # 取最新 QuickJS（下载到用户缓存目录）
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
@@ -56,6 +57,33 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DJHP_BUILD_APACHE=ON
 `tools/apache_smoke.py` 做真加载。
 `fetch_deps.py` 会挑 Apache Lounge 上最新的 `httpd-2.4.x-…-Win64-VS*.zip`（站点换过
 VS 版本，脚本按版本号取最大，不写死 VS17）。
+
+### QuickJS：每次构建都取上游最新
+
+仓库里不存 QuickJS 源码。`cmake` 配置阶段调用 `tools/fetch_quickjs.py`，从
+[quickjs-ng](https://github.com/quickjs-ng/quickjs) 的官方发布取**最新 tag**，解包到
+用户缓存目录（`~/.cache/jhp/quickjs/quickjs-<ver>`，Windows 上是
+`%USERPROFILE%\.cache\jhp\quickjs`）。缓存按版本命名，所以第二次配置不再下载，
+而一旦上游发了新版本，下一次配置就会自动用上。
+
+```bash
+python tools/fetch_quickjs.py --print-dir          # 预热，只打印源码路径
+python tools/fetch_quickjs.py --version v0.18.0    # 指定 tag
+python tools/fetch_quickjs.py --version master     # 跟随上游 HEAD（超过 24h 自动刷新）
+python tools/fetch_quickjs.py --force              # 丢掉缓存重下
+```
+
+| CMake 变量 | 作用 |
+| --- | --- |
+| `-DJHP_QUICKJS_VERSION=v0.18.0` | 构建指定 tag（留空 = 最新发布） |
+| `-DJHP_QUICKJS_VERSION=master` | 跟随上游主分支，每天自动刷新一次 |
+| `-DJHP_QUICKJS_CACHE=D:/deps` | 改下载缓存位置 |
+| `-DJHP_QUICKJS_DIR=/path/to/quickjs` | 直接用这棵树，完全不联网 |
+| `-DJHP_QUICKJS_FETCH=OFF` | 禁止下载；此时必须同时给 `JHP_QUICKJS_DIR` |
+
+配置时会打印实际用的版本，例如 `-- QuickJS 0.18.0 sources: ~/.cache/jhp/quickjs/quickjs-0.18.0`。
+上游若有破坏性改动，构建会在编译或 ctest 阶段直接暴露，而不是几个月后才发现。
+（0.9.10 已分别用 `v0.18.0` 与 `master` HEAD 各跑过一轮 18/18。）
 
 ### 交叉编译（Linux 上出 Windows 产物）
 
@@ -232,8 +260,8 @@ src/core/           引擎、编译器、请求、标准库的 C 部分
 src/js/             prelude：约 1000 行 JS 标准库
 src/sapi/cli|cgi|fpm|apache2handler   各前端
 ext/                apcu / mbstring / demo
-third_party/quickjs QuickJS 源码（vendored）
-tools/              embed.py（打包 prelude）、fetch_deps.py、package_win.ps1
+tools/              embed.py（打包 prelude）、fetch_quickjs.py、fetch_deps.py、package_win.ps1
+third_party/apache  仅下载缓存：httpd 头文件与 .lib（不进仓库）
 tests/cases/        ctest 用例
 .github/workflows/windows.yaml  Windows 自动构建 + 打包 + 发布
 ```

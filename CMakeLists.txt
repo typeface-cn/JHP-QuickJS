@@ -1,11 +1,60 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.9 LANGUAGES C)
+project(jhp VERSION 0.9.10 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
 # ---------------------------------------------------------------------------
-set(JHP_QUICKJS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/quickjs"
-    CACHE PATH "Path to a QuickJS (quickjs-ng) source tree")
+# QuickJS is not vendored: the configure step downloads it (latest release by
+# default) into a cache directory, so every build runs against current upstream.
+# Point JHP_QUICKJS_DIR at a tree of your own to skip the download entirely
+# (air-gapped machines, or a local QuickJS checkout you are patching).
+option(JHP_QUICKJS_FETCH  "Download QuickJS at configure time" ON)
+set(JHP_QUICKJS_VERSION   "" CACHE STRING
+    "QuickJS release tag to build (empty = newest release)")
+set(JHP_QUICKJS_CACHE     "" CACHE PATH
+    "Where downloaded QuickJS trees are cached (empty = user cache dir)")
+set(JHP_QUICKJS_DIR       "" CACHE PATH
+    "Use this QuickJS source tree as-is and never download")
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+# resolve the QuickJS source tree (download unless the caller supplied one)
+if(NOT JHP_QUICKJS_DIR)
+    if(NOT JHP_QUICKJS_FETCH)
+        message(FATAL_ERROR
+            "JHP_QUICKJS_FETCH=OFF needs -DJHP_QUICKJS_DIR=<quickjs source tree>")
+    endif()
+    set(_qjs_args --print-dir)
+    if(JHP_QUICKJS_VERSION)
+        list(APPEND _qjs_args --version "${JHP_QUICKJS_VERSION}")
+    endif()
+    if(JHP_QUICKJS_CACHE)
+        list(APPEND _qjs_args --dest "${JHP_QUICKJS_CACHE}")
+    endif()
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/fetch_quickjs.py"
+                ${_qjs_args}
+        OUTPUT_VARIABLE _qjs_out
+        ERROR_VARIABLE  _qjs_err
+        RESULT_VARIABLE _qjs_rc
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _qjs_rc EQUAL 0 OR NOT _qjs_out)
+        message(FATAL_ERROR
+            "fetching QuickJS failed (exit ${_qjs_rc}):\n${_qjs_err}\n"
+            "Pass -DJHP_QUICKJS_DIR=<tree> to build against a local copy.")
+    endif()
+    set(JHP_QUICKJS_DIR "${_qjs_out}" CACHE PATH "QuickJS (quickjs-ng) source tree" FORCE)
+endif()
+if(NOT EXISTS "${JHP_QUICKJS_DIR}/quickjs.c" OR NOT EXISTS "${JHP_QUICKJS_DIR}/quickjs.h")
+    message(FATAL_ERROR
+        "JHP_QUICKJS_DIR=${JHP_QUICKJS_DIR} does not look like a QuickJS tree "
+        "(no quickjs.c/quickjs.h)")
+endif()
+file(STRINGS "${JHP_QUICKJS_DIR}/quickjs.h" _qjs_ver_lines
+     REGEX "^#define QJS_VERSION_(MAJOR|MINOR|PATCH) ")
+string(REGEX MATCHALL "[0-9]+" _qjs_ver_nums "${_qjs_ver_lines}")
+string(REPLACE ";" "." _qjs_ver "${_qjs_ver_nums}")
+message(STATUS "QuickJS ${_qjs_ver} sources: ${JHP_QUICKJS_DIR}")
 
 if(WIN32)
     set(_jhp_apache_default ON)
@@ -74,8 +123,6 @@ set_target_properties(jhp_quickjs PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # ---------------------------------------------------------------------------
 # embedded JS prelude
 # ---------------------------------------------------------------------------
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
-
 set(JHP_GEN_DIR "${CMAKE_BINARY_DIR}/generated")
 set(JHP_PRELUDE_H "${JHP_GEN_DIR}/jhp_prelude.h")
 add_custom_command(

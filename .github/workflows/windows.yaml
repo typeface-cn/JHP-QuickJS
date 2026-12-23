@@ -32,8 +32,11 @@ jobs:
           python-version: "3.12"
 
       # QuickJS is vendored; this only clones it when the tree is missing.
-      - name: Fetch dependencies
-        run: python tools/fetch_deps.py
+      # QuickJS is not in the repo: this grabs the newest quickjs-ng release and
+      # caches it, so the version is visible in the log and a fetch failure is
+      # attributed here instead of surfacing as a configure error.
+      - name: Fetch dependencies (QuickJS)
+        run: python tools/fetch_deps.py --quickjs
 
       # Apache Lounge publishes httpd headers + import libraries; the module
       # jhp8apache2_4.dll is part of the release, so this step must succeed.
