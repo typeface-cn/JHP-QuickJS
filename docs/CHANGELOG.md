@@ -1,5 +1,19 @@
 # 变更记录
 
+## 0.9.9
+
+补上最后两个“只在 Windows 上存在”的验证，顺手清掉两条 MSVC 告警
+- `windows.yaml` 新增 “GUI frontend smoke test (jhp-win)”：`jhp-win.exe` 是 GUI 子系统，
+  控制台里看不到任何输出，所以让模板自己 `file_put_contents` 留一个文件，再断言内容；
+  全程 20 秒超时并强杀，避免它的错误路径弹出消息框把任务挂住。
+- 修 `src/sapi/cgi/jhp_cgi.c` 的 `warning C4273: '__p__environ': inconsistent dll linkage`：
+  MSVC 下 `_environ` 已由 `<stdlib.h>` 按 CRT 的链接方式声明，自己再 `extern` 一遍反而冲突。
+- 给 `third_party/quickjs` 加 `/wd4098`：QuickJS 上游把 `JS_FreeRuntime` 之类写成
+  “void 函数返回值”，不属于本项目的代码，压掉以免淹没自己的告警。
+- 0.9.8 的 Windows CI 已实测：`jhp8apache2_4.dll` 被 Apache Lounge 2.4.72 的 `httpd.exe`
+  真的 `LoadModule` 进来，七项用例（查询串 / POST / 重复 Set-Cookie / chunked 上传 /
+  404 / 16 并发 / 500 错误页）全部通过，包 `jhp-0.9.8-win64.zip` 705.2 KiB。
+
 ## 0.9.8
 
 Apache 模块第一次被真正的 httpd 加载，顺带修掉三个只有加载后才会暴露的缺陷

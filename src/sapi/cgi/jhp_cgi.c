@@ -139,7 +139,8 @@ static void read_stdin_body(jhp_request *r)
 }
 
 #ifdef _WIN32
-extern char **_environ;
+/* _environ already comes from <stdlib.h> with the CRT's own linkage; declaring
+ * it again here made MSVC warn C4273 "inconsistent dll linkage". */
 #define JHP_ENVIRON _environ
 #else
 extern char **environ;

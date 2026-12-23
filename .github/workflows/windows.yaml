@@ -81,6 +81,29 @@ jobs:
           & (Join-Path $PWD "build/bin/jhp.exe") -l (Join-Path $PWD "examples/hello.jhp")
           Write-Host "all expected binaries present"
 
+      # jhp-win.exe is a GUI-subsystem binary: it writes nothing to a console,
+      # so the only way to know it runs is to let the template leave a file.
+      # Everything is bounded by a timeout - a message box (its error path)
+      # would otherwise hang the job.
+      - name: GUI frontend smoke test (jhp-win)
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP "jhp-gui"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $out = Join-Path $tmp "out.txt"
+          $script = Join-Path $tmp "gui.jhp"
+          $path = ($out -replace '\\', '/')
+          Set-Content -Path $script -Encoding utf8 -Value ('<?js file_put_contents("' + $path + '", "gui-ok"); js?>')
+          $p = Start-Process -FilePath "build/bin/jhp-win.exe" -ArgumentList @("-f", $script) -PassThru
+          if (-not $p.WaitForExit(20000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "jhp-win.exe did not exit within 20s"
+          }
+          if ($p.ExitCode -ne 0) { throw "jhp-win.exe exited with $($p.ExitCode)" }
+          if (-not (Test-Path $out)) { throw "jhp-win.exe ran but the template had no effect" }
+          if (-not ((Get-Content $out -Raw) -match "gui-ok")) { throw "unexpected GUI output" }
+          Write-Host "jhp-win.exe executed a template"
+
       # ctest exercises the CLI and the embed ABI; nginx-style traffic through
       # jhp-fpm (worker threads on Windows) is only covered here.
       - name: FastCGI smoke test (jhp-fpm)
@@ -96,10 +119,9 @@ jobs:
           }
 
       # Loading the module into a real httpd is the only thing a build cannot
-      # prove. Advisory: Apache Lounge builds need a matching VC runtime that
-      # the runner may not have, and the log says so when it does not.
+      # prove - 0.9.8 already ran this green on windows-2022, so it is a gate
+      # now rather than an advisory step.
       - name: Apache module smoke test
-        continue-on-error: true
         shell: pwsh
         run: |
           $root = Get-ChildItem -Directory third_party/apache-dist | Select-Object -First 1

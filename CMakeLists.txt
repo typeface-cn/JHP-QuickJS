@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.8 LANGUAGES C)
+project(jhp VERSION 0.9.9 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -60,6 +60,9 @@ if(WIN32)
     # it ext\jhp_*.dll could not resolve JS_NewString & co. at link time.
     target_compile_definitions(jhp_quickjs PUBLIC
         BUILDING_QJS_SHARED WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601 _CRT_SECURE_NO_WARNINGS)
+    # C4098 ("void function returning a value") is upstream QuickJS casting
+    # JS_FreeRuntime's result; nothing we can fix without patching vendored code.
+    target_compile_options(jhp_quickjs PRIVATE /wd4098)
 else()
     target_compile_definitions(jhp_quickjs PRIVATE _GNU_SOURCE)
     target_link_libraries(jhp_quickjs PUBLIC m ${CMAKE_DL_LIBS})
