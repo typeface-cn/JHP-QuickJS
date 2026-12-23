@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.5 LANGUAGES C)
+project(jhp VERSION 0.9.6 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -206,10 +206,17 @@ if(JHP_BUILD_APACHE)
                 endif()
             endforeach()
         endif()
+        # A MODULE dll counts as a LIBRARY artifact for MSVC, so with a
+        # multi-config generator the generic *_OUTPUT_DIRECTORY alone would
+        # land it in bin/Release.  Set the per-config variants too.
         set_target_properties(jhp8apache2_4 PROPERTIES
             PREFIX "" OUTPUT_NAME "jhp8apache2_4"
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+            RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+            RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+            LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+            LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin")
         list(APPEND JHP_TARGETS jhp8apache2_4)
     else()
         message(WARNING "Apache headers not found in ${JHP_APACHE_INCLUDE_DIR}; "

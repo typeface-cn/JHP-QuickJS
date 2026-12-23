@@ -1,5 +1,12 @@
 # 变更记录
 
+## 0.9.6
+
+- `jhp8apache2_4.dll` 在 Visual Studio 生成器下落到了 `bin/Release/`：MODULE 库在 MSVC
+  下被 CMake 当作 LIBRARY 产物，只设通用的 `LIBRARY_OUTPUT_DIRECTORY` 时多配置生成器
+  会自动追加配置子目录。补上 `*_RELEASE`/`*_DEBUG` 变体，现在与其它 dll 一样在 `bin/`。
+  （0.9.5 的 CI 因此只在这一步失败：编译、18 个 ctest、其它产物全部正常。）
+
 ## 0.9.5
 
 Windows（MSVC）首轮 CI 失败修复
