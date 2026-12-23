@@ -13,6 +13,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The default GITHUB_TOKEN is read-only here; publishing a release needs write.
+# Without this the tag build stays green until "Attach to release", then dies
+# with "Resource not accessible by integration".
+permissions:
+  contents: write
+
 env:
   JHP_BUILD_TYPE: Release
 
@@ -31,7 +37,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      # QuickJS is vendored; this only clones it when the tree is missing.
       # QuickJS is not in the repo: this grabs the newest quickjs-ng release and
       # caches it, so the version is visible in the log and a fetch failure is
       # attributed here instead of surfacing as a configure error.
@@ -161,9 +166,24 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+      - name: Resolve release name
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: rel
+        shell: pwsh
+        run: |
+          $m = Select-String -Path CMakeLists.txt -Pattern 'project\(jhp VERSION ([0-9]+\.[0-9]+\.[0-9]+)'
+          $v = $m.Matches[0].Groups[1].Value
+          $tag = "${{ github.ref_name }}"
+          if ($tag -ne "v$v") {
+            Write-Host "::warning::tag $tag does not match the project version $v"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "releasing JHP $v from tag $tag"
+
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.zip
+          name: JHP ${{ steps.rel.outputs.version }}
           generate_release_notes: true

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.11 LANGUAGES C)
+project(jhp VERSION 0.9.12 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -19,7 +19,19 @@ set(JHP_QUICKJS_DIR       "" CACHE PATH
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 # resolve the QuickJS source tree (download unless the caller supplied one)
+# A cached JHP_QUICKJS_DIR that no longer exists (pruned ~/.cache, build dir
+# copied from another machine) must not be fatal: fetch it again.
+set(_jhp_fetch_qjs OFF)
 if(NOT JHP_QUICKJS_DIR)
+    set(_jhp_fetch_qjs ON)
+elseif(NOT EXISTS "${JHP_QUICKJS_DIR}/quickjs.c")
+    if(JHP_QUICKJS_FETCH)
+        message(STATUS "QuickJS tree gone: ${JHP_QUICKJS_DIR} - fetching it again")
+        set(_jhp_fetch_qjs ON)
+    endif()
+endif()
+
+if(_jhp_fetch_qjs)
     if(NOT JHP_QUICKJS_FETCH)
         message(FATAL_ERROR
             "JHP_QUICKJS_FETCH=OFF needs -DJHP_QUICKJS_DIR=<quickjs source tree>")

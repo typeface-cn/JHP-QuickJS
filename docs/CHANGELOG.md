@@ -1,5 +1,21 @@
 # 变更记录
 
+## 0.9.12
+
+打 tag 时真的能发出 Release
+- `windows.yaml` 顶层加 `permissions: contents: write`：仓库默认给 `GITHUB_TOKEN`
+  的权限是 `Contents: read`，打到 tag 时前 15 步全绿，最后一步
+  `softprops/action-gh-release` 报 `Resource not accessible by integration` 挂掉。
+- 新增 “Resolve release name” 步骤：从 `CMakeLists.txt` 取项目版本作为 Release
+  标题，tag 与版本不一致时输出 `::warning::`（例如 tag 是 `v0.1.0` 而工程是
+  0.9.12，包名和标题仍按真实版本走，不会挂一个对不上号的版本）。
+- 删掉 “Fetch dependencies (QuickJS)” 上方那句已经过时的 “QuickJS is vendored”。
+- `CMakeLists.txt`：缓存的 `JHP_QUICKJS_DIR` 若已被清掉（`~/.cache` 被回收、
+  build 目录从别的机器拷来），以前会直接 `FATAL_ERROR` 说 “does not look like a
+  QuickJS tree”；现在 `JHP_QUICKJS_FETCH=ON` 时打印一行 “QuickJS tree gone: … -
+  fetching it again” 并重新取，只有显式 `OFF` 才报错。
+
+
 ## 0.9.11
 
 QuickJS 的 MIT 声明随二进制走，另加第三方组件说明
