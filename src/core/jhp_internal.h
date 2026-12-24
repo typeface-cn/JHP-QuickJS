@@ -126,6 +126,7 @@ JSValue     jhp_parse_multipart(JSContext *ctx, jhp_request *r, const char *ctyp
 
 /* std primitive groups installed on the private __jhp object */
 int         jhp_install_fs(JSContext *ctx, jhp_request *r);
+int         jhp_install_sys(JSContext *ctx, jhp_request *r);
 int         jhp_install_os(JSContext *ctx);
 int         jhp_install_hash(JSContext *ctx);
 int         jhp_install_http(JSContext *ctx, jhp_request *r);

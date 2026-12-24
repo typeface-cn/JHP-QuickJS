@@ -64,6 +64,11 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C ${{ env.JHP_BUILD_TYPE }} --output-on-failure
 
+      # Informational: diff the names the prelude + extensions register against
+      # tools/php-functions.txt.  Not --strict, so a new gap never fails a build.
+      - name: PHP function coverage
+        run: python tools/php_coverage.py
+
       # ctest already loads libjhp through embed_host; make the artifacts that a
       # host needs explicit, so a broken embed build fails the run loudly.
       - name: Verify artifacts

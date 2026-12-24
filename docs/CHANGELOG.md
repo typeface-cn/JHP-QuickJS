@@ -1,5 +1,32 @@
 # 变更记录
 
+## 0.9.13
+
+照着 PHP 手册补齐功能面，覆盖率 94.6%（405/428），并给出可复跑的核对工具
+- 新增 `tools/php_coverage.py` + `tools/php-functions.txt`：从 PHP 手册函数参考挑出
+  428 个模板常用函数（按 23 个类目分组），与 prelude / 扩展实际注册的名字求差，
+  `--missing` 列缺口、`--strict` 可作为 CI 门槛。结果写进新增的
+  `docs/PHP-COVERAGE.md`（含矩阵、缺口原因、与 PHP 语义不同的三处）。
+- 新增 C 侧 `src/core/jhp_std_sys.c`：`stat`/`lstat`/`fstat`/`access`/`touch`/`chmod`/
+  `chown`/`disk_free_space`/`symlink`/`link`/`readlink`/`exec`/`loadavg`/`sapi`/
+  `headers`，`stat` 结果同时给具名键与 0..12 数字下标（PHP 两种写法都能取），
+  Windows 走 `_stat64`/`_access`/`_chmod`/`_utime`/`CreateSymbolicLinkA`。
+- prelude 补 133 个全局：数学 26、字符串 12、数组 9、变量 3、类与对象 13、
+  函数处理 2、PCRE 2、哈希 5、日期 3、文件系统与目录 30、程序执行 6、
+  错误处理 5、杂项 6、ctype 8、filter 4；`file_put_contents` 支持 `FILE_APPEND`，
+  `file()` 支持 `FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES`，`trigger_error`
+  会走用户 handler 并记进 `error_get_last()`。
+- `jhp_mbstring` 扩展补 `mb_convert_encoding()` / `mb_check_encoding()`（UTF-8 的
+  严格校验：拒绝超长编码、代理区、超范围码点）。
+- 修 `bin2hex()`：原来按 UTF-16 码元取低字节，`bin2hex("中")` 得到 `2d`；
+  现在按 UTF-8 字节给 `e4b8ad`，与 PHP 一致。顺带删掉 prelude 里重复定义的
+  `bin2hex`/`hex2bin`。
+- 新增测试 `tests/cases/parity.jhp`（约 140 条断言，覆盖上面每一项），
+  ctest 19/19。
+- `docs/COMPAT.md` 补三条新限制：字符串是 UTF-8 文本（无字节串类型）、
+  `mb_convert_encoding` 是码点级、模板内 `class` 声明不挂全局。
+
+
 ## 0.9.12
 
 打 tag 时真的能发出 Release

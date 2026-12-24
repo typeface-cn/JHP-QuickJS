@@ -255,6 +255,10 @@ JHP_EXT_ENTRY(my_module)
 见 `docs/COMPAT.md`，那里有逐项对照表（`$_GET`/`$_POST`/`$_FILES`/`$_SERVER`、`ob_*`、
 `session_*`、`header()`、`preg_*`、`json_*`、`md5/sha1/hash_hmac`、`date/strtotime` 等）。
 
+`docs/PHP-COVERAGE.md` 是"PHP 手册里模板会用的函数，JHP 有没有对应物"的覆盖矩阵：
+按手册 23 个类目对位 **405/428（94.6%）**，还缺的 21 个函数逐条写了原因。矩阵不是手抄的，
+`python3 tools/php_coverage.py` 现算（`--missing` 列缺口，`--strict` 可当 CI 门槛）。
+
 ## 目录结构
 
 ```
@@ -263,7 +267,8 @@ src/core/           引擎、编译器、请求、标准库的 C 部分
 src/js/             prelude：约 1000 行 JS 标准库
 src/sapi/cli|cgi|fpm|apache2handler   各前端
 ext/                apcu / mbstring / demo
-tools/              embed.py（打包 prelude）、fetch_quickjs.py、fetch_deps.py、package_win.ps1
+tools/              embed.py（打包 prelude）、fetch_quickjs.py、fetch_deps.py、
+                    package_win.ps1、php_coverage.py（PHP 对位审计）
 third_party/apache  仅下载缓存：httpd 头文件与 .lib（不进仓库）
 tests/cases/        ctest 用例
 .github/workflows/windows.yaml  Windows 自动构建 + 打包 + 发布

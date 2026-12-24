@@ -270,12 +270,29 @@
     }
     function strip_tags(s) { return String(s).replace(/<[^>]*>/g, ''); }
     function nl2br_ok() { return true; }
-    function bin2hex(s) {
-        var r = '';
-        for (var i = 0; i < s.length; i++) {
-            var c = s.charCodeAt(i) & 0xff;
-            r += (c < 16 ? '0' : '') + c.toString(16);
+    /* UTF-8 byte view of a string: PHP's byte-oriented helpers need it. */
+    function _u8bytes(s) {
+        var out = [], str = String(s), i = 0;
+        while (i < str.length) {
+            var c = str.charCodeAt(i++);
+            if (c >= 0xD800 && c <= 0xDBFF && i < str.length) {
+                var lo = str.charCodeAt(i);
+                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                    i++;
+                    c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+                }
+            }
+            if (c < 0x80) out.push(c);
+            else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+            else if (c < 0x10000) out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+            else out.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 0x3F),
+                          0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
         }
+        return out;
+    }
+    function bin2hex(s) {
+        var b = _u8bytes(s), r = '';
+        for (var i = 0; i < b.length; i++) r += (b[i] < 16 ? '0' : '') + b[i].toString(16);
         return r;
     }
     function hex2bin(s) {
@@ -689,7 +706,10 @@
         var r = J.readFile(String(path));
         return r === null ? false : r;
     }
-    function file_put_contents(path, data) {
+    function file_put_contents(path, data, flags) {
+        if (Array.isArray(data)) data = data.join('');
+        if (flags && (Number(flags) & 8))
+            return J.appendFile(String(path), String(data));
         return J.writeFile(String(path), String(data));
     }
     function file_exists(path) { return J.exists(String(path)); }
@@ -753,7 +773,9 @@
         if (c === false) return false;
         var lines = c.match(/[^\n]*\n|[^\n]+/g) || [];
         if (lines.length && lines[lines.length - 1] === '') lines.pop();
-        return flags && (flags & 2) ? lines.map(function (l) { return l.replace(/\r?\n$/, ''); }) : lines;
+        if (flags && (Number(flags) & 2)) lines = lines.map(function (l) { return l.replace(/\r?\n$/, ''); });
+        if (flags && (Number(flags) & 4)) lines = lines.filter(function (l) { return l.replace(/\r?\n$/, '') !== ''; });
+        return lines;
     }
     function readfile(path) {
         var c = file_get_contents(path);
@@ -1011,6 +1033,10 @@
         sessDirty = false;
         return true;
     }
+    function session_status() {
+        if (!sessData) return 1;      /* PHP_SESSION_NONE */
+        return 2;                     /* PHP_SESSION_ACTIVE */
+    }
     function session_destroy() {
         if (sessId) { J.unlink(sessionFile(sessId)); }
         sessData = null;
@@ -1106,7 +1132,14 @@
         return true;
     }
     function trigger_error(msg, level) {
-        J.log(level === 256 ? 1 : 2, String(msg));
+        level = level === undefined ? 1024 : Number(level);
+        var file = (G.$_SERVER && G.$_SERVER.SCRIPT_FILENAME) || '';
+        _lastError = { type: level, message: String(msg), file: file, line: 0 };
+        var handled = false, i;
+        for (i = _errorHandlers.length - 1; i >= 0 && !handled; i--)
+            handled = _errorHandlers[i](level, String(msg), file, 0) !== false;
+        if (!handled)
+            J.log(level === 256 ? 1 : 2, String(msg));
         return true;
     }
     function function_exists(name) { return typeof G[name] === 'function'; }
@@ -1480,7 +1513,8 @@
         header: header, headers_sent: headers_sent, http_response_code: http_response_code,
         setcookie: setcookie, setrawcookie: setrawcookie, getallheaders: getallheaders,
         jhp_uname: jhp_uname,
-        session_start: session_start, session_id: session_id,
+        session_start: session_start,
+        session_status: session_status, session_id: session_id,
         session_write_close: session_write_close, session_destroy: session_destroy,
         session_unset: session_unset, session_regenerate_id: session_regenerate_id,
         exit: exit_, die: die_,
@@ -1523,7 +1557,141 @@
         set_time_limit: set_time_limit, ignore_user_abort: ignore_user_abort,
         connection_aborted: connection_aborted, hrtime: hrtime, shuffle: shuffle,
         include: include_, include_once: include_once_,
-        require: require_, require_once: require_once_
+        require: require_, require_once: require_once_,
+        exp: exp,
+        log: log,
+        log10: log10,
+        log2: log2,
+        log1p: log1p,
+        expm1: expm1,
+        sin: sin,
+        cos: cos,
+        tan: tan,
+        asin: asin,
+        acos: acos,
+        atan: atan,
+        atan2: atan2,
+        sinh: sinh,
+        cosh: cosh,
+        tanh: tanh,
+        asinh: asinh,
+        acosh: acosh,
+        atanh: atanh,
+        deg2rad: deg2rad,
+        rad2deg: rad2deg,
+        hypot: hypot,
+        intdiv: intdiv,
+        fdiv: fdiv,
+        is_infinite: is_infinite,
+        mt_getrandmax: mt_getrandmax,
+        lcg_value: lcg_value,
+        strrchr: strrchr,
+        strripos: strripos,
+        strspn: strspn,
+        strcspn: strcspn,
+        substr_compare: substr_compare,
+        substr_replace: substr_replace,
+        addcslashes: addcslashes,
+        stripcslashes: stripcslashes,
+        strnatcmp: strnatcmp,
+        strnatcasecmp: strnatcasecmp,
+        count_chars: count_chars,
+        str_getcsv: str_getcsv,
+        array_count_values: array_count_values,
+        array_diff_key: array_diff_key,
+        array_diff_assoc: array_diff_assoc,
+        array_intersect_key: array_intersect_key,
+        array_intersect_assoc: array_intersect_assoc,
+        array_replace: array_replace,
+        array_replace_recursive: array_replace_recursive,
+        array_walk_recursive: array_walk_recursive,
+        array_multisort: array_multisort,
+        is_iterable: is_iterable,
+        is_countable: is_countable,
+        get_debug_type: get_debug_type,
+        class_exists: class_exists,
+        method_exists: method_exists,
+        property_exists: property_exists,
+        get_class: get_class,
+        get_parent_class: get_parent_class,
+        get_object_vars: get_object_vars,
+        get_class_methods: get_class_methods,
+        is_a: is_a,
+        is_subclass_of: is_subclass_of,
+        spl_object_hash: spl_object_hash,
+        spl_autoload_register: spl_autoload_register,
+        spl_autoload_unregister: spl_autoload_unregister,
+        spl_autoload_call: spl_autoload_call,
+        call_user_func: call_user_func,
+        call_user_func_array: call_user_func_array,
+        preg_last_error: preg_last_error,
+        preg_replace_callback: preg_replace_callback,
+        hash_algos: hash_algos,
+        hash_file: hash_file,
+        hash_pbkdf2: hash_pbkdf2,
+        password_get_info: password_get_info,
+        password_needs_rehash: password_needs_rehash,
+        idate: idate,
+        getdate: getdate,
+        cal_days_in_month: cal_days_in_month,
+        fgetc: fgetc,
+        fgetcsv: fgetcsv,
+        fputcsv: fputcsv,
+        tmpfile: tmpfile,
+        is_readable: is_readable,
+        is_writable: is_writable,
+        is_executable: is_executable,
+        stat: stat,
+        lstat: lstat,
+        fstat: fstat,
+        fileperms: fileperms,
+        filetype: filetype,
+        filectime: filectime,
+        fileatime: fileatime,
+        touch: touch,
+        chmod: chmod,
+        disk_free_space: disk_free_space,
+        symlink: symlink,
+        link: link,
+        readlink: readlink,
+        clearstatcache: clearstatcache,
+        fnmatch: fnmatch,
+        parse_ini_file: parse_ini_file,
+        opendir: opendir,
+        readdir: readdir,
+        rewinddir: rewinddir,
+        closedir: closedir,
+        dir: dir,
+        escapeshellarg: escapeshellarg,
+        escapeshellcmd: escapeshellcmd,
+        shell_exec: shell_exec,
+        exec: exec,
+        system: system,
+        passthru: passthru,
+        error_reporting: error_reporting,
+        set_error_handler: set_error_handler,
+        restore_error_handler: restore_error_handler,
+        error_get_last: error_get_last,
+        error_clear_last: error_clear_last,
+        php_sapi_name: php_sapi_name,
+        phpversion: phpversion,
+        version_compare: version_compare,
+        connection_status: connection_status,
+        headers_list: headers_list,
+        phpinfo: phpinfo,
+        ctype_digit: ctype_digit,
+        ctype_alpha: ctype_alpha,
+        ctype_alnum: ctype_alnum,
+        ctype_space: ctype_space,
+        ctype_upper: ctype_upper,
+        ctype_lower: ctype_lower,
+        ctype_punct: ctype_punct,
+        ctype_xdigit: ctype_xdigit,
+        sys_getloadavg: sys_getloadavg, chown: chown,
+        filter_var: filter_var,
+        filter_input: filter_input,
+        filter_has_var: filter_has_var,
+        filter_list: filter_list
     };
 
     Object.keys(api).forEach(function (k) { G[k] = api[k]; });
@@ -1579,7 +1747,30 @@
         PATHINFO_DIRNAME: 1, PATHINFO_BASENAME: 2, PATHINFO_EXTENSION: 4,
         PATHINFO_FILENAME: 8,
         M_PI: Math.PI, M_E: Math.E, M_SQRT2: Math.SQRT2,
-        NAN: NaN, INF: Infinity
+        NAN: NaN, INF: Infinity,
+        /* error levels PHP scripts pass to trigger_error()/error_reporting() */
+        E_USER_ERROR: 256, E_USER_WARNING: 512, E_USER_NOTICE: 1024,
+        E_USER_DEPRECATED: 16384,
+        /* filter extension */
+        FILTER_DEFAULT: 516, FILTER_UNSAFE_RAW: 516,
+        FILTER_VALIDATE_INT: 257, FILTER_VALIDATE_BOOLEAN: 258,
+        FILTER_VALIDATE_FLOAT: 259, FILTER_VALIDATE_REGEXP: 272,
+        FILTER_VALIDATE_URL: 273, FILTER_VALIDATE_EMAIL: 274,
+        FILTER_VALIDATE_IP: 275,
+        FILTER_SANITIZE_STRING: 513, FILTER_SANITIZE_SPECIAL_CHARS: 515,
+        FILTER_SANITIZE_EMAIL: 517, FILTER_SANITIZE_URL: 518,
+        FILTER_SANITIZE_NUMBER_INT: 519, FILTER_SANITIZE_NUMBER_FLOAT: 520,
+        FILTER_NULL_ON_FAILURE: 134217728,
+        FILTER_FLAG_ALLOW_FRACTION: 4096, FILTER_FLAG_ALLOW_THOUSAND: 8192,
+        FILTER_FLAG_ALLOW_SCIENTIFIC: 16384,
+        INPUT_POST: 2, INPUT_GET: 1, INPUT_COOKIE: 4, INPUT_SERVER: 5,
+        INPUT_ENV: 0,
+        /* the pseudo-algorithm password_hash() uses here */
+        PASSWORD_DEFAULT: 1, PASSWORD_JHP: 1,
+        CONNECTION_NORMAL: 0, CONNECTION_ABORTED: 1, CONNECTION_TIMEOUT: 2,
+        PHP_SESSION_DISABLED: 0, PHP_SESSION_NONE: 1, PHP_SESSION_ACTIVE: 2,
+        /* ctype / fnmatch */
+        FNM_NOESCAPE: 2, FNM_PATHNAME: 1, FNM_PERIOD: 4, FNM_CASEFOLD: 16
     };
     Object.keys(constants).forEach(function (k) { G[k] = constants[k]; });
 
@@ -1717,6 +1908,985 @@
         }
     }
 
+    /* ================================================================== */
+    /* PHP manual parity: the core families that were still missing       */
+    /* ================================================================== */
+
+    /* ---- math ------------------------------------------------------- */
+    function exp(x) { return Math.exp(Number(x)); }
+    function log(x, base) {
+        x = Number(x);
+        return base === undefined ? Math.log(x) : Math.log(x) / Math.log(Number(base));
+    }
+    function log10(x) { return Math.log(Number(x)) / Math.LN10; }
+    function log2(x) { return Math.log(Number(x)) / Math.LN2; }
+    function log1p(x) { var v = Number(x); return Math.log1p ? Math.log1p(v) : Math.log(1 + v); }
+    function expm1(x) { var v = Number(x); return Math.expm1 ? Math.expm1(v) : Math.exp(v) - 1; }
+    function sin(x) { return Math.sin(Number(x)); }
+    function cos(x) { return Math.cos(Number(x)); }
+    function tan(x) { return Math.tan(Number(x)); }
+    function asin(x) { return Math.asin(Number(x)); }
+    function acos(x) { return Math.acos(Number(x)); }
+    function atan(x) { return Math.atan(Number(x)); }
+    function atan2(y, x) { return Math.atan2(Number(y), Number(x)); }
+    function sinh(x) { return Math.sinh(Number(x)); }
+    function cosh(x) { return Math.cosh(Number(x)); }
+    function tanh(x) { return Math.tanh(Number(x)); }
+    function asinh(x) { var v = Number(x); return Math.asinh ? Math.asinh(v) : Math.log(v + Math.sqrt(v * v + 1)); }
+    function acosh(x) { var v = Number(x); return Math.acosh ? Math.acosh(v) : Math.log(v + Math.sqrt(v * v - 1)); }
+    function atanh(x) { var v = Number(x); return Math.atanh ? Math.atanh(v) : 0.5 * Math.log((1 + v) / (1 - v)); }
+    function deg2rad(d) { return Number(d) * Math.PI / 180; }
+    function rad2deg(r) { return Number(r) * 180 / Math.PI; }
+    function hypot(x, y) { x = Number(x); y = Number(y); return Math.sqrt(x * x + y * y); }
+    function intdiv(a, b) {
+        a = Math.trunc(Number(a)); b = Math.trunc(Number(b));
+        if (b === 0)
+            throw new Error('Division by zero');
+        return Math.trunc(a / b);
+    }
+    function fdiv(a, b) {
+        a = Number(a); b = Number(b);
+        if (b === 0) {
+            if (a === 0 || isNaN(a)) return NaN;
+            return a > 0 ? Infinity : -Infinity;
+        }
+        return a / b;
+    }
+    function is_infinite(v) { return typeof v === 'number' && !isFinite(v) && !isNaN(v); }
+    function mt_getrandmax() { return 2147483647; }
+    function lcg_value() { return Math.random(); }
+
+    /* ---- strings ---------------------------------------------------- */
+    function strrchr(h, needle) {
+        h = String(h);
+        needle = String(needle).charAt(0);
+        var i = h.lastIndexOf(needle);
+        return i < 0 ? false : h.substring(i);
+    }
+    function strripos(h, needle, offset) {
+        h = String(h).toLowerCase();
+        needle = String(needle).toLowerCase();
+        var start = h.length;
+        if (offset !== undefined && offset !== null) {
+            offset = Number(offset);
+            start = offset < 0 ? Math.max(0, h.length + offset) : Math.min(h.length, offset);
+        }
+        var i = h.lastIndexOf(needle, start);
+        return i < 0 ? false : i;
+    }
+    function strspn(s, mask, start, len) {
+        s = String(s); mask = String(mask);
+        start = start ? Number(start) : 0;
+        if (start < 0) start = Math.max(0, s.length + start);
+        var end = len === undefined ? s.length : Math.min(s.length, start + Number(len));
+        var n = 0;
+        for (var i = start; i < end; i++) {
+            if (mask.indexOf(s.charAt(i)) < 0) break;
+            n++;
+        }
+        return n;
+    }
+    function strcspn(s, mask, start, len) {
+        s = String(s); mask = String(mask);
+        start = start ? Number(start) : 0;
+        if (start < 0) start = Math.max(0, s.length + start);
+        var end = len === undefined ? s.length : Math.min(s.length, start + Number(len));
+        var n = 0;
+        for (var i = start; i < end; i++) {
+            if (mask.indexOf(s.charAt(i)) >= 0) break;
+            n++;
+        }
+        return n;
+    }
+    function substr_compare(a, b, offset, len, ci) {
+        a = String(a); b = String(b);
+        offset = Number(offset) || 0;
+        if (offset < 0) offset = Math.max(0, a.length + offset);
+        var x = len === undefined ? a.substring(offset) : a.substr(offset, Number(len));
+        var y = b;
+        if (ci) { x = x.toLowerCase(); y = y.toLowerCase(); }
+        return x === y ? 0 : (x < y ? -1 : 1);
+    }
+    function substr_replace(s, repl, start, len) {
+        s = String(s);
+        start = Number(start) || 0;
+        if (start < 0) start = Math.max(0, s.length + start);
+        var end;
+        if (len === undefined) end = s.length;
+        else { len = Number(len); end = len < 0 ? s.length + len : start + len; }
+        if (end < start) end = start;
+        return s.substring(0, start) + String(repl === null || repl === undefined ? '' : repl) + s.substring(end);
+    }
+    function addcslashes(s, chars) {
+        var set = String(chars), esc = { '\n': '\\n', '\t': '\\t', '\r': '\\r', '\v': '\\v',
+                                         '\b': '\\b', '\f': '\\f', '\\': '\\\\' };
+        var r = '';
+        function wanted(c) {
+            if (set.indexOf(c) >= 0) return true;
+            for (var j = 0; j + 3 < set.length + 1; j++)
+                if (set.charAt(j + 1) === '.' && set.charAt(j + 2) === '.' &&
+                    c >= set.charAt(j) && c <= set.charAt(j + 3)) return true;
+            return false;
+        }
+        for (var i = 0; i < String(s).length; i++) {
+            var c = String(s).charAt(i);
+            if (wanted(c)) {
+                if (esc[c]) r += esc[c];
+                else if (c >= ' ' && c <= '~') r += '\\' + c;
+                else r += '\\' + ('00' + (c.charCodeAt(0) & 0xff).toString(8)).slice(-3);
+            } else {
+                r += c;
+            }
+        }
+        return r;
+    }
+    function stripcslashes(s) {
+        return String(s).replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)/g, function (m, e) {
+            if (e.charAt(0) === 'x') return String.fromCharCode(parseInt(e.substring(1), 16));
+            if (/^[0-7]+$/.test(e)) return String.fromCharCode(parseInt(e, 8));
+            var map = { n: '\n', t: '\t', r: '\r', v: '\v', b: '\b', f: '\f', '\\': '\\', a: '\x07' };
+            return map[e] !== undefined ? map[e] : e;
+        });
+    }
+    /* natural order: "img12" sorts after "img2" */
+    function _natChunks(s) {
+        return String(s).match(/(\d+|\D+)/g) || [];
+    }
+    function _natcmp(a, b, ci) {
+        var x = _natChunks(a), y = _natChunks(b), i;
+        if (ci) { x = x.map(function (t) { return t.toLowerCase(); }); y = y.map(function (t) { return t.toLowerCase(); }); }
+        for (i = 0; i < x.length && i < y.length; i++) {
+            var p = x[i], q = y[i];
+            if (/^\d/.test(p) && /^\d/.test(q)) {
+                var pn = parseInt(p, 10), qn = parseInt(q, 10);
+                if (pn !== qn) return pn < qn ? -1 : 1;
+                if (p.length !== q.length) return p.length < q.length ? -1 : 1;
+            } else if (p !== q) {
+                return p < q ? -1 : 1;
+            }
+        }
+        if (x.length === y.length) return 0;
+        return x.length < y.length ? -1 : 1;
+    }
+    function strnatcmp(a, b) { return _natcmp(a, b, false); }
+    function strnatcasecmp(a, b) { return _natcmp(a, b, true); }
+    function count_chars(s, mode) {
+        s = String(s);
+        var bins = {}, i, k, r = [];
+        for (i = 0; i < 256; i++) bins[i] = 0;
+        for (i = 0; i < s.length; i++) bins[s.charCodeAt(i) & 0xff]++;
+        mode = mode === undefined ? 0 : Number(mode);
+        if (mode === 0 || mode === 1 || mode === 2) {
+            var o = {};
+            for (i = 0; i < 256; i++) {
+                if (mode === 0) o[i] = bins[i];
+                else if (mode === 1) { if (bins[i] > 0) o[i] = bins[i]; }
+                else if (bins[i] === 0) o[i] = 0;
+            }
+            return o;
+        }
+        if (mode === 3) {
+            for (i = 0; i < 256; i++) if (bins[i] > 0) r.push(String.fromCharCode(i));
+            return r.join('');
+        }
+        for (i = 0; i < 256; i++) if (bins[i] === 0) r.push(String.fromCharCode(i));
+        return r.join('');
+    }
+    function str_getcsv(line, sep, quote, esc) {
+        sep = sep === undefined || sep === '' ? ',' : String(sep).charAt(0);
+        quote = quote === undefined || quote === '' ? '"' : String(quote).charAt(0);
+        esc = esc === undefined ? '\\' : String(esc).charAt(0);
+        var s = String(line), fields = [], cur = '', inQ = false, i = 0;
+        while (i < s.length) {
+            var c = s.charAt(i);
+            if (inQ) {
+                if (c === esc && s.charAt(i + 1) === quote) { cur += quote; i += 2; continue; }
+                if (c === quote) {
+                    if (s.charAt(i + 1) === quote) { cur += quote; i += 2; continue; }
+                    inQ = false; i++; continue;
+                }
+                cur += c; i++; continue;
+            }
+            if (c === quote) { inQ = true; i++; continue; }
+            if (c === sep) { fields.push(cur); cur = ''; i++; continue; }
+            cur += c; i++;
+        }
+        fields.push(cur);
+        return fields;
+    }
+
+    /* ---- arrays ----------------------------------------------------- */
+    function array_count_values(a) {
+        var o = {};
+        valuesOf(a || {}).forEach(function (v) {
+            var k = String(v);
+            o[k] = (o[k] || 0) + 1;
+        });
+        return o;
+    }
+    function array_diff_key(a) {
+        var rest = Array.prototype.slice.call(arguments, 1).map(function (x) { return Object.keys(x || {}); });
+        var o = {};
+        Object.keys(a || {}).forEach(function (k) {
+            for (var i = 0; i < rest.length; i++)
+                if (rest[i].indexOf(k) >= 0) return;
+            o[k] = a[k];
+        });
+        return o;
+    }
+    function array_diff_assoc(a) {
+        var rest = Array.prototype.slice.call(arguments, 1);
+        var o = {};
+        Object.keys(a || {}).forEach(function (k) {
+            for (var i = 0; i < rest.length; i++) {
+                var b = rest[i] || {};
+                if (Object.prototype.hasOwnProperty.call(b, k) && String(b[k]) === String(a[k])) return;
+            }
+            o[k] = a[k];
+        });
+        return o;
+    }
+    function array_intersect_key(a) {
+        var rest = Array.prototype.slice.call(arguments, 1).map(function (x) { return Object.keys(x || {}); });
+        var o = {};
+        Object.keys(a || {}).forEach(function (k) {
+            for (var i = 0; i < rest.length; i++)
+                if (rest[i].indexOf(k) < 0) return;
+            o[k] = a[k];
+        });
+        return o;
+    }
+    function array_intersect_assoc(a) {
+        var rest = Array.prototype.slice.call(arguments, 1);
+        var o = {};
+        Object.keys(a || {}).forEach(function (k) {
+            for (var i = 0; i < rest.length; i++) {
+                var b = rest[i] || {};
+                if (!Object.prototype.hasOwnProperty.call(b, k) || String(b[k]) !== String(a[k])) return;
+            }
+            o[k] = a[k];
+        });
+        return o;
+    }
+    function array_replace(a) {
+        var o = {}, i, k;
+        for (i = 0; i < arguments.length; i++) {
+            var src = arguments[i] || {};
+            for (k in src)
+                if (Object.prototype.hasOwnProperty.call(src, k)) o[k] = src[k];
+        }
+        return o;
+    }
+    function array_replace_recursive(a) {
+        var o = {}, i, k;
+        for (i = 0; i < arguments.length; i++) {
+            var src = arguments[i] || {};
+            for (k in src) {
+                if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
+                if (o[k] !== null && typeof o[k] === 'object' && src[k] !== null && typeof src[k] === 'object')
+                    o[k] = array_replace_recursive(o[k], src[k]);
+                else
+                    o[k] = src[k];
+            }
+        }
+        return o;
+    }
+    function array_walk_recursive(arr, cb, userdata) {
+        function walk(node) {
+            Object.keys(node || {}).forEach(function (k) {
+                var v = node[k];
+                if (v !== null && typeof v === 'object') walk(v);
+                else cb(v, k, userdata);
+            });
+        }
+        walk(arr);
+        return true;
+    }
+    /* array_multisort($a, SORT_DESC, $b, ...) - column sorts stay aligned */
+    function array_multisort() {
+        var cols = [], dirs = [], types = [], cur = -1, i;
+        for (i = 0; i < arguments.length; i++) {
+            var a = arguments[i];
+            if (typeof a === 'number') {
+                if (cur < 0) continue;
+                if (a === 3 || a === 4) dirs[cur] = (a === 3) ? -1 : 1;
+                else types[cur] = a;
+            } else {
+                cols.push(a);
+                dirs.push(1);
+                types.push(0);
+                cur++;
+            }
+        }
+        if (cols.length === 0) return false;
+        if (cols.length === 1) return true;
+        var base = cols[0];
+        var keys = Object.keys(base);
+        function colval(c, k) {
+            var v = cols[c][k];
+            if (types[c] === 1) return Number(v) || 0;
+            if (types[c] === 2) return String(v === null || v === undefined ? '' : v);
+            return v;
+        }
+        keys.sort(function (x, y) {
+            for (var c = 0; c < cols.length; c++) {
+                var av = colval(c, x), bv = colval(c, y), r;
+                if (types[c] === 1) r = av - bv;
+                else if (typeof av === 'number' && typeof bv === 'number') r = av - bv;
+                else {
+                    av = String(av === null || av === undefined ? '' : av);
+                    bv = String(bv === null || bv === undefined ? '' : bv);
+                    r = av === bv ? 0 : (av < bv ? -1 : 1);
+                }
+                if (r) return r * dirs[c];
+            }
+            return 0;
+        });
+        cols.forEach(function (col) {
+            var vals = keys.map(function (k) { return col[k]; });
+            var list = Array.isArray(col);
+            Object.keys(col).forEach(function (k) { delete col[k]; });
+            vals.forEach(function (v, idx) { col[list ? idx : keys[idx]] = v; });
+        });
+        return true;
+    }
+
+    /* ---- variable handling ------------------------------------------ */
+    function is_iterable(v) {
+        return Array.isArray(v) || (v !== null && typeof v === 'object');
+    }
+    function is_countable(v) { return is_iterable(v); }
+    function get_debug_type(v) {
+        if (v === null || v === undefined) return 'null';
+        if (typeof v === 'boolean') return 'bool';
+        if (typeof v === 'number') return is_int(v) ? 'int' : 'float';
+        if (typeof v === 'string') return 'string';
+        if (Array.isArray(v)) return 'array';
+        if (typeof v === 'function') return 'Closure';
+        if (typeof v === 'object' && v.constructor && v.constructor.name) return v.constructor.name;
+        return 'object';
+    }
+
+    /* ---- classes / objects ------------------------------------------ */
+    function _classOf(x) {
+        if (typeof x === 'string') return G[x];
+        if (typeof x === 'function') return x;
+        if (x && x.constructor) return x.constructor;
+        return null;
+    }
+    function class_exists(name) { return typeof G[String(name)] === 'function'; }
+    function _protoHas(proto, name, wantFn) {
+        var p = proto;
+        while (p && p !== Object.prototype) {
+            if (Object.prototype.hasOwnProperty.call(p, name)) {
+                if (!wantFn) return true;
+                if (typeof p[name] === 'function') return true;
+            }
+            p = Object.getPrototypeOf(p);
+        }
+        return false;
+    }
+    function method_exists(obj, name) {
+        name = String(name);
+        if (obj !== null && typeof obj === 'object') {
+            if (typeof obj[name] === 'function') return true;
+            if (obj.constructor && _protoHas(obj.constructor.prototype, name, true)) return true;
+        }
+        var c = _classOf(obj);
+        return !!(typeof c === 'function' && c.prototype && _protoHas(c.prototype, name, true));
+    }
+    function property_exists(obj, name) {
+        name = String(name);
+        if (typeof obj === 'string' || typeof obj === 'function') {
+            var c = _classOf(obj);
+            return !!(c && c.prototype && _protoHas(c.prototype, name, false));
+        }
+        return obj !== null && obj !== undefined && name in Object(obj);
+    }
+    function get_class(obj) {
+        if (obj === null || obj === undefined) return false;
+        if (obj.constructor && obj.constructor.name) return obj.constructor.name;
+        return 'Object';
+    }
+    function get_parent_class(obj) {
+        var c = _classOf(obj);
+        if (!c) return false;
+        var p = Object.getPrototypeOf(c.prototype || {});
+        if (!p || p === Object.prototype || !p.constructor) return false;
+        return p.constructor.name || false;
+    }
+    function get_object_vars(obj) {
+        var o = {};
+        if (!obj) return o;
+        Object.keys(obj).forEach(function (k) { o[k] = obj[k]; });
+        return o;
+    }
+    function get_class_methods(c) {
+        c = _classOf(c);
+        if (!c || !c.prototype) return [];
+        var out2 = [], p = c.prototype;
+        while (p && p !== Object.prototype) {
+            Object.getOwnPropertyNames(p).forEach(function (k) {
+                if (k !== 'constructor' && typeof p[k] === 'function' && out2.indexOf(k) < 0) out2.push(k);
+            });
+            p = Object.getPrototypeOf(p);
+        }
+        return out2;
+    }
+    function is_a(obj, cls, allowString) {
+        var want = String(cls);
+        if (typeof obj === 'string') {
+            if (!allowString) return false;
+            if (want.toLowerCase() === obj.toLowerCase()) return true;
+            obj = G[obj];
+        }
+        var c = _classOf(obj);
+        while (c && c.prototype) {
+            if ((c.name || '') === want) return true;
+            var p = Object.getPrototypeOf(c.prototype);
+            c = (p && p.constructor && p.constructor !== Object) ? p.constructor : null;
+        }
+        return false;
+    }
+    function is_subclass_of(obj, cls, allowString) {
+        var c = _classOf(obj);
+        if (!c || !c.prototype) return false;
+        var p = Object.getPrototypeOf(c.prototype);
+        c = p && p.constructor ? p.constructor : null;
+        var want = String(cls);
+        while (c && c.prototype) {
+            if ((c.name || '') === want) return true;
+            var q = Object.getPrototypeOf(c.prototype);
+            c = (q && q.constructor && q.constructor !== Object) ? q.constructor : null;
+        }
+        return false;
+    }
+    var _objIds = null, _objIdNext = 1;
+    function spl_object_hash(obj) {
+        if (obj === null || typeof obj !== 'object') return '';
+        if (!_objIds) _objIds = new WeakMap();
+        if (!_objIds.has(obj)) _objIds.set(obj, String(_objIdNext++).padStart(16, '0'));
+        return _objIds.get(obj);
+    }
+    var _autoloaders = [];
+    function spl_autoload_register(cb) { _autoloaders.push(cb); return true; }
+    function spl_autoload_unregister(cb) {
+        var i = _autoloaders.indexOf(cb);
+        if (i < 0) return false;
+        _autoloaders.splice(i, 1);
+        return true;
+    }
+    function spl_autoload_call(name) {
+        for (var i = 0; i < _autoloaders.length; i++) _autoloaders[i](String(name));
+        return null;
+    }
+
+    /* ---- function handling ------------------------------------------ */
+    function call_user_func(cb) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        if (typeof cb === 'string') {
+            var p = cb.indexOf('::');
+            if (p > 0) {
+                var c = G[cb.substring(0, p)], m = cb.substring(p + 2);
+                if (!c) return null;
+                if (typeof c[m] === 'function') return c[m].apply(null, args);
+                if (c.prototype && typeof c.prototype[m] === 'function') return new c()[m].apply(null, args);
+                return null;
+            }
+            var f = G[cb];
+            return typeof f === 'function' ? f.apply(null, args) : null;
+        }
+        return cb.apply(null, args);
+    }
+    function call_user_func_array(cb, args) {
+        return call_user_func.apply(null, [cb].concat(args || []));
+    }
+
+    /* ---- PCRE ------------------------------------------------------- */
+    var _pregLastError = 0;
+    function preg_last_error() { return _pregLastError; }
+    function preg_replace_callback(pattern, cb, subject, limit) {
+        var re = phpPatternToRegExp(pattern, 'g');
+        var n = 0;
+        function run(str) {
+            return String(str).replace(re, function () {
+                var m = Array.prototype.slice.call(arguments);
+                var offset = m.pop();
+                var whole = m.shift();
+                if (limit && n >= limit) return whole;
+                n++;
+                m.unshift(whole);
+                m.index = offset;
+                var r = cb(m);
+                return r === null || r === undefined ? '' : String(r);
+            });
+        }
+        if (Array.isArray(subject)) return subject.map(run);
+        return run(subject);
+    }
+
+    /* ---- hashing ---------------------------------------------------- */
+    function hash_algos() { return ['md5', 'sha1', 'sha256']; }
+    function hash_file(algo, path) {
+        var data = file_get_contents(path);
+        if (data === false) return false;
+        return hash(algo, data);
+    }
+    function _hexXor(a, b) {
+        var r = '';
+        for (var i = 0; i < a.length; i += 2) {
+            var x = parseInt(a.substr(i, 2), 16) ^ parseInt(b.substr(i, 2), 16);
+            r += (x < 16 ? '0' : '') + x.toString(16);
+        }
+        return r;
+    }
+    function hash_pbkdf2(algo, password, salt, iterations, length, raw) {
+        var pass = String(password), s = String(salt);
+        iterations = Math.max(1, Number(iterations) || 0);
+        length = length ? Number(length) : 0;
+        var out2 = '', block = 1, i, rounds;
+        do {
+            var u = hash_hmac(algo, s + String.fromCharCode((block >>> 24) & 255) +
+                              String.fromCharCode((block >>> 16) & 255) +
+                              String.fromCharCode((block >>> 8) & 255) +
+                              String.fromCharCode(block & 255), pass);
+            if (u === false) return false;
+            var t = u;
+            for (i = 1; i < iterations; i++) {
+                u = hash_hmac(algo, hex2bin(u), pass);
+                t = _hexXor(t, u);
+            }
+            out2 += t;
+            block++;
+        } while (!length || out2.length < length * 2);
+        if (length) out2 = out2.substring(0, length * 2);
+        return raw ? hex2bin(out2) : out2;
+    }
+    function password_get_info(h) {
+        var parts = String(h).split('$');
+        if (parts.length < 5) return { algo: 0, algoName: '', options: {} };
+        return { algo: 1, algoName: 'jhp-sha256', options: { cost: Number(parts[2]) || 0 } };
+    }
+    function password_needs_rehash(h, algo, opts) {
+        var info = password_get_info(h);
+        if (!info.algo) return true;
+        var cost = (opts && opts.cost) || 10000;
+        return Number(info.options.cost) !== Number(cost);
+    }
+
+    /* ---- date / time ------------------------------------------------ */
+    function idate(fmt, ts) {
+        var s = fmtDate(String(fmt).charAt(0), ts, false);
+        var n = parseInt(s, 10);
+        return isNaN(n) ? 0 : n;
+    }
+    function getdate(ts) {
+        var t = (ts === undefined ? Math.floor(Date.now() / 1000) : Number(ts)) * 1000;
+        var d = new Date(t);
+        var days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+                      'August', 'September', 'October', 'November', 'December'];
+        return {
+            0: Math.floor(t / 1000),
+            seconds: d.getSeconds(), minutes: d.getMinutes(), hours: d.getHours(),
+            mday: d.getDate(), wday: d.getDay(), mon: d.getMonth() + 1,
+            year: d.getFullYear(), yday: Math.floor((t - new Date(d.getFullYear(), 0, 1).getTime()) / 86400000) + 1,
+            weekday: days[d.getDay()], month: months[d.getMonth()]
+        };
+    }
+    function cal_days_in_month(cal, month, year) {
+        return new Date(Number(year), Number(month), 0).getDate();
+    }
+
+    /* ---- filesystem -------------------------------------------------- */
+    function fgetc(h) {
+        var c = J.fread(h, 1);
+        return c === null || c === '' ? false : c;
+    }
+    function fgetcsv(h, len, sep, enc, esc) {
+        var line = fgets(h);
+        if (line === false) return false;
+        line = String(line).replace(/\r?\n$/, '');
+        return str_getcsv(line, sep, '"', esc);
+    }
+    function fputcsv(h, fields, sep, enc, esc) {
+        sep = sep === undefined || sep === '' ? ',' : String(sep).charAt(0);
+        var line = fields.map(function (f) {
+            f = f === null || f === undefined ? '' : String(f);
+            if (f.indexOf(sep) >= 0 || f.indexOf('"') >= 0 || f.indexOf('\n') >= 0 || f.indexOf('\r') >= 0)
+                return '"' + f.replace(/"/g, '""') + '"';
+            return f;
+        }).join(sep) + '\n';
+        return J.fwrite(h, line);
+    }
+    function tmpfile() {
+        var p = J.tempnam(sys_get_temp_dir(), 'jhp');
+        if (!p || p === false) return false;
+        var h = J.fopen(p, 'w+b');
+        if (h === false || h === null) return false;
+        /* POSIX keeps the inode alive after unlink; Windows cannot, so the
+           tmp file is left behind and cleaned by the OS temp policy */
+        if (JHP_OS !== 'WINNT') J.unlink(p);
+        return h;
+    }
+    function is_readable(p) { return J.access(String(p), 4); }
+    function is_writable(p) { return J.access(String(p), 2); }
+    function is_executable(p) { return J.access(String(p), 1); }
+    function stat(p) { return J.stat(String(p), false); }
+    function lstat(p) { return J.stat(String(p), true); }
+    function fstat(h) { return J.fstat(h); }
+    function fileperms(p) {
+        var s = stat(p);
+        return s === false ? false : s.mode;
+    }
+    function filetype(p) {
+        var s = stat(p);
+        if (s === false) return false;
+        var m = s.mode & 61440;           /* 0170000 */
+        if (m === 16384) return 'dir';    /* 0040000 */
+        if (m === 40960) return 'link';   /* 0120000 */
+        if (m === 8192) return 'char';    /* 0020000 */
+        if (m === 24576) return 'block';  /* 0060000 */
+        if (m === 4096) return 'fifo';    /* 0010000 */
+        if (m === 49152) return 'socket'; /* 0140000 */
+        return 'file';
+    }
+    function filectime(p) {
+        var s = stat(p);
+        return s === false ? false : s.ctime;
+    }
+    function fileatime(p) {
+        var s = stat(p);
+        return s === false ? false : s.atime;
+    }
+    function touch(p, mtime, atime) { return J.touch(String(p), mtime, atime); }
+    function chmod(p, mode) { return J.chmod(String(p), mode); }
+    function disk_free_space(p) { return J.diskFree(String(p)); }
+    function symlink(target, linkpath) { return J.symlink(String(target), String(linkpath)); }
+    function link(target, linkpath) { return J.link(String(target), String(linkpath)); }
+    function readlink(p) { return J.readlink(String(p)); }
+    function clearstatcache() { return null; }
+    function fnmatch(pattern, string, flags) {
+        flags = Number(flags) || 0;
+        var p = String(pattern), s = String(string);
+        var re = '', i = 0, pathname = (flags & 1) === 1, caseless = (flags & 16) === 16;
+        while (i < p.length) {
+            var c = p.charAt(i);
+            if (c === '*') {
+                if (pathname && p.charAt(i + 1) === '*') { re += '.*'; i += 2; continue; }
+                re += pathname ? '[^/]*' : '.*';
+            } else if (c === '?') {
+                re += pathname ? '[^/]' : '.';
+            } else if (c === '[') {
+                var close = p.indexOf(']', i + 1);
+                if (close < 0) { re += '\\['; }
+                else {
+                    var body = p.substring(i + 1, close);
+                    if (body.charAt(0) === '!') body = '^' + body.substring(1);
+                    re += '[' + body.replace(/\\/g, '\\\\') + ']';
+                    i = close;
+                }
+            } else if (c === '\\') {
+                re += '\\' + p.charAt(i + 1);
+                i++;
+            } else {
+                re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+            }
+            i++;
+        }
+        try {
+            return new RegExp('^' + re + '$', caseless ? 'i' : '').test(s);
+        } catch (e) {
+            return false;
+        }
+    }
+    /* a small INI reader: sections, quoted values, comments, on/off words */
+    function parse_ini_file(path, sections) {
+        var text = file_get_contents(path);
+        if (text === false) return false;
+        var o = {}, cur = o;
+        String(text).split(/\r?\n/).forEach(function (raw) {
+            var line = raw.replace(/^\s+/, '');
+            if (!line || line.charAt(0) === ';' || line.charAt(0) === '#') return;
+            var sec = line.match(/^\[(.+)\]\s*(?:[;#].*)?$/);
+            if (sec) {
+                cur = o;
+                if (sections) {
+                    var parts = sec[1].split('.');
+                    parts.forEach(function (p) {
+                        if (typeof cur[p] !== 'object' || cur[p] === null) cur[p] = {};
+                        cur = cur[p];
+                    });
+                }
+                return;
+            }
+            var eq = line.indexOf('=');
+            if (eq < 0) return;
+            var k = line.substring(0, eq).trim();
+            var v = line.substring(eq + 1);
+            var hash = v.search(/\s[;#]/);
+            if (hash >= 0) v = v.substring(0, hash);
+            v = v.trim();
+            if (v.length >= 2 && (v.charAt(0) === '"' || v.charAt(0) === "'") && v.charAt(v.length - 1) === v.charAt(0))
+                v = v.substring(1, v.length - 1);
+            else if (/^(true|on|yes)$/i.test(v)) v = '1';
+            else if (/^(false|off|no|none|null)$/i.test(v)) v = '';
+            cur[k] = v;
+        });
+        return o;
+    }
+    /* directory streams: PHP's opaque resource becomes a small ticket number */
+    var _dirStreams = {}, _dirNext = 1;
+    function opendir(path) {
+        var list;
+        try { list = J.scandir(String(path)); } catch (e) { return false; }
+        if (list === null || list === undefined) return false;
+        if (!Array.isArray(list)) return false;
+        var id = _dirNext++;
+        _dirStreams[id] = { list: ['.', '..'].concat(list), pos: 0 };
+        return id;
+    }
+    function readdir(h) {
+        var st = _dirStreams[h];
+        if (!st) return false;
+        if (st.pos >= st.list.length) return false;
+        return st.list[st.pos++];
+    }
+    function rewinddir(h) {
+        var st = _dirStreams[h];
+        if (!st) return false;
+        st.pos = 0;
+        return true;
+    }
+    function closedir(h) {
+        if (!_dirStreams[h]) return false;
+        delete _dirStreams[h];
+        return true;
+    }
+    function dir(path) {
+        var h = opendir(path);
+        if (h === false) return false;
+        return {
+            handle: h,
+            path: String(path),
+            read: function () { return readdir(h); },
+            rewind: function () { return rewinddir(h); },
+            close: function () { return closedir(h); }
+        };
+    }
+
+    /* ---- program execution ------------------------------------------ */
+    function escapeshellarg(s) {
+        s = String(s);
+        if (JHP_OS === 'WINNT')
+            return '"' + s.replace(/"/g, ' ') + '"';
+        return "'" + s.replace(/'/g, "'\\''") + "'";
+    }
+    function escapeshellcmd(s) {
+        return String(s).replace(/[#&;`|*?~<>^()\[\]{}$\\\x0A\xFF"']/g, '\\$&');
+    }
+    function shell_exec(cmd) {
+        var r = J.exec(String(cmd));
+        return r === false ? null : r.out;
+    }
+    function exec(cmd, output, code) {
+        var r = J.exec(String(cmd));
+        if (r === false) return false;
+        var lines = r.out === '' ? [] : r.out.replace(/\n$/, '').split('\n');
+        if (Array.isArray(output)) {
+            output.length = 0;
+            lines.forEach(function (l) { output.push(l); });
+        }
+        if (code && typeof code === 'object') code.value = r.code;
+        return lines.length ? lines[lines.length - 1] : '';
+    }
+    function system(cmd, code) {
+        var r = J.exec(String(cmd));
+        if (r === false) return false;
+        if (r.out) out(r.out);
+        if (code && typeof code === 'object') code.value = r.code;
+        return r.out.replace(/\n$/, '');
+    }
+    function passthru(cmd, code) {
+        var r = J.exec(String(cmd));
+        if (r === false) return false;
+        if (r.out) out(r.out);
+        if (code && typeof code === 'object') code.value = r.code;
+        return null;
+    }
+
+    /* ---- error handling --------------------------------------------- */
+    var _errorLevel = 32767, _errorHandlers = [], _lastError = null;
+    function error_reporting(level) {
+        var old = _errorLevel;
+        if (level !== undefined) _errorLevel = Number(level) | 0;
+        return old;
+    }
+    function set_error_handler(cb) { _errorHandlers.push(cb); return true; }
+    function restore_error_handler() {
+        if (_errorHandlers.length) _errorHandlers.pop();
+        return true;
+    }
+    function error_get_last() { return _lastError; }
+    function error_clear_last() { _lastError = null; return null; }
+
+    /* ---- misc -------------------------------------------------------- */
+    function php_sapi_name() { return J.sapi(); }
+    function phpversion(ext) {
+        if (ext === undefined) return JHP_VERSION;
+        return String(ext).toLowerCase() === 'jhp' ? JHP_VERSION : false;
+    }
+    function version_compare(a, b, op) {
+        function canon(v) {
+            var parts = String(v).replace(/[_-]/g, '.').replace(/\+/g, '.')
+                .replace(/(\d)([A-Za-z])/g, '$1.$2')
+                .replace(/([A-Za-z])(\d)/g, '$1.$2')
+                .split('.');
+            var out2 = [];
+            parts.forEach(function (p) {
+                var l = p.toLowerCase();
+                if (!p) return;
+                if (l === 'dev') out2.push({ k: 0, v: 0 });
+                else if (l === 'alpha' || l === 'a') out2.push({ k: 0, v: 1 });
+                else if (l === 'beta' || l === 'b') out2.push({ k: 0, v: 2 });
+                else if (l === 'rc') out2.push({ k: 0, v: 3 });
+                else if (l === '#') out2.push({ k: 0, v: 4 });
+                else if (l === 'pl' || l === 'p') out2.push({ k: 2, v: 0 });
+                else if (/^\d+$/.test(p)) out2.push({ k: 1, v: parseInt(p, 10) });
+                else out2.push({ k: 0, v: 5, s: l });
+            });
+            return out2;
+        }
+        var x = canon(a), y = canon(b), i, cmp = 0;
+        var n = Math.max(x.length, y.length);
+        for (i = 0; i < n && cmp === 0; i++) {
+            var p = i < x.length ? x[i] : { k: 1, v: 0 };
+            var q = i < y.length ? y[i] : { k: 1, v: 0 };
+            if (p.k !== q.k) { cmp = p.k < q.k ? -1 : 1; break; }
+            if (p.v !== q.v) { cmp = p.v < q.v ? -1 : 1; break; }
+        }
+        if (op === undefined || op === null) return cmp;
+        switch (String(op)) {
+        case '<': case 'lt': return cmp < 0;
+        case '<=': case 'le': return cmp <= 0;
+        case '>': case 'gt': return cmp > 0;
+        case '>=': case 'ge': return cmp >= 0;
+        case '==': case 'eq': return cmp === 0;
+        case '!=': case '<>': case 'ne': return cmp !== 0;
+        default: return null;
+        }
+    }
+    function connection_status() { return 0; }
+    function sys_getloadavg() {
+        var l = J.loadavg();
+        return (l && l.length) ? l : false;
+    }
+    function chown(p, user) { return J.chown(String(p), Number(user) || 0); }
+    function headers_list() {
+        var h = J.headers();
+        return Array.isArray(h) ? h : [];
+    }
+    function phpinfo() { return jhpinfo(); }
+
+    /* ---- ctype ------------------------------------------------------- */
+    function _ctypeStr(v) {
+        if (typeof v === 'number') v = String.fromCharCode(v);
+        return v === null || v === undefined ? '' : String(v);
+    }
+    function ctype_digit(v) { var s = _ctypeStr(v); return s.length > 0 && /^[0-9]+$/.test(s); }
+    function ctype_alpha(v) { var s = _ctypeStr(v); return s.length > 0 && /^[A-Za-z]+$/.test(s); }
+    function ctype_alnum(v) { var s = _ctypeStr(v); return s.length > 0 && /^[A-Za-z0-9]+$/.test(s); }
+    function ctype_space(v) { var s = _ctypeStr(v); return s.length > 0 && /^[ \t\n\r\v\f]+$/.test(s); }
+    function ctype_upper(v) { var s = _ctypeStr(v); return s.length > 0 && /^[A-Z]+$/.test(s); }
+    function ctype_lower(v) { var s = _ctypeStr(v); return s.length > 0 && /^[a-z]+$/.test(s); }
+    function ctype_punct(v) { var s = _ctypeStr(v); return s.length > 0 && /^[!-\/:-@\[-`{-~]+$/.test(s); }
+    function ctype_xdigit(v) { var s = _ctypeStr(v); return s.length > 0 && /^[0-9A-Fa-f]+$/.test(s); }
+
+    /* ---- filter ------------------------------------------------------ */
+    var _FILTERS = {
+        'int': 257, 'boolean': 258, 'float': 259, 'regexp': 272,
+        'url': 273, 'email': 274, 'ip': 275,
+        'unsafe_raw': 516, 'string': 513, 'special_chars': 515,
+        'email_s': 517, 'url_s': 518, 'number_int': 519, 'number_float': 520
+    };
+    function filter_list() {
+        return ['int', 'boolean', 'float', 'regexp', 'url', 'email', 'ip',
+                'unsafe_raw', 'string', 'special_chars', 'email_s', 'url_s',
+                'number_int', 'number_float'];
+    }
+    function _filterSanitize(value, f) {
+        var s = String(value === null || value === undefined ? '' : value);
+        switch (f) {
+        case 515:                             /* SPECIAL_CHARS */
+            return s.replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        case 513:                             /* STRING (deprecated in PHP 8.1) */
+            return s.replace(/[<>"']/g, '');
+        case 517: return s.replace(/[^A-Za-z0-9!#$%&'*+\-\/=?^_`{|}~@.\[\]]/g, '');
+        case 518: return s.replace(/[^A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%]/g, '');
+        case 519: return s.replace(/[^0-9+\-]/g, '');
+        case 520: return s.replace(/[^0-9+\-.,]/g, '');
+        default:  return s;
+        }
+    }
+    function filter_var(value, filtertype, opts) {
+        filtertype = filtertype === undefined || filtertype === null ? 516 : Number(filtertype);
+        var fail = (opts && (Number(opts.flags) & 134217728)) ? null : false;
+        var s = value === null || value === undefined ? '' : String(value);
+        switch (filtertype) {
+        case 257:                             /* VALIDATE_INT */
+            if (!/^\s*[+-]?[0-9]+\s*$/.test(s)) return fail;
+            var n = parseInt(s, 10);
+            if (opts && opts.min_range !== undefined && n < opts.min_range) return fail;
+            if (opts && opts.max_range !== undefined && n > opts.max_range) return fail;
+            return n;
+        case 259:                             /* VALIDATE_FLOAT */
+            if (!/^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(s)) return fail;
+            return parseFloat(s);
+        case 258:                             /* VALIDATE_BOOLEAN */
+            var l = s.toLowerCase();
+            if (l === '1' || l === 'true' || l === 'on' || l === 'yes') return true;
+            if (l === '0' || l === 'false' || l === 'off' || l === 'no' || l === '') return false;
+            return fail;
+        case 274:                             /* VALIDATE_EMAIL */
+            return /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(s) ? s : fail;
+        case 273:                             /* VALIDATE_URL */
+            return /^[a-z][a-z0-9+.\-]*:\/\/[^\s]+$/i.test(s) ? s : fail;
+        case 275:                             /* VALIDATE_IP */
+            if (/^(\d{1,3}\.){3}\d{1,3}$/.test(s)) {
+                var ok = s.split('.').every(function (o) { return Number(o) <= 255; });
+                return ok ? s : fail;
+            }
+            return /^[0-9a-f:]+$/i.test(s) && s.indexOf(':') >= 0 ? s : fail;
+        case 272:                             /* VALIDATE_REGEXP */
+            if (!opts || !opts.regexp) return fail;
+            try { return phpPatternToRegExp(String(opts.regexp)).test(s) ? s : fail; }
+            catch (e) { return fail; }
+        default:
+            return _filterSanitize(value, filtertype);
+        }
+    }
+    function _filterInput(type) {
+        switch (Number(type)) {
+        case 1: return G.$_GET || {};
+        case 2: return G.$_POST || {};
+        case 4: return G.$_COOKIE || {};
+        case 5: return G.$_SERVER || {};
+        case 0: return G.$_ENV || {};
+        default: return {};
+        }
+    }
+    function filter_input(type, name, filtertype, opts) {
+        var src = _filterInput(type);
+        if (!Object.prototype.hasOwnProperty.call(src, String(name))) return null;
+        return filter_var(src[String(name)], filtertype, opts);
+    }
+    function filter_has_var(type, name) {
+        var src = _filterInput(type);
+        return Object.prototype.hasOwnProperty.call(src, String(name));
+    }
+
     /* ---- small gaps that PHP scripts rely on ---- */
     /* PHP's array() construct with positional values; keyed pairs are written
        with the normal JS object/array literal syntax instead */
@@ -1737,21 +2907,6 @@
         var diff = 0;
         for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
         return diff === 0;
-    }
-    function bin2hex(s) {
-        var out2 = '';
-        for (var i = 0; i < s.length; i++) {
-            var c = s.charCodeAt(i) & 0xff;
-            out2 += (c < 16 ? '0' : '') + c.toString(16);
-        }
-        return out2;
-    }
-    function hex2bin(h) {
-        h = String(h);
-        if (h.length % 2) return false;
-        var r = '';
-        for (var i = 0; i < h.length; i += 2) r += String.fromCharCode(parseInt(h.substr(i, 2), 16));
-        return r;
     }
     function array_is_list(a) {
         if (!Array.isArray(a)) return false;

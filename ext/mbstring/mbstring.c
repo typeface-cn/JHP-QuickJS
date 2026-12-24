@@ -267,6 +267,148 @@ static JSValue mb_strwidth(jhp_args *a)
     return jhp_ret_int(a, w);
 }
 
+
+/* ---- encoding conversion (UTF-8 <-> Latin-1 / CP1252 / ASCII) -------- */
+
+static int u8_valid(const unsigned char *s, size_t len)
+{
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = s[i];
+        unsigned int cp;
+        int need, k;
+        if (c < 0x80) { i++; continue; }
+        if (c >= 0xC2 && c <= 0xDF) { need = 1; cp = c & 0x1F; }
+        else if (c >= 0xE0 && c <= 0xEF) { need = 2; cp = c & 0x0F; }
+        else if (c >= 0xF0 && c <= 0xF4) { need = 3; cp = c & 0x07; }
+        else return 0;
+        if (i + (size_t)need >= len) return 0;   /* truncated sequence */
+        for (k = 1; k <= need; k++) {
+            unsigned char cc = s[i + (size_t)k];
+            if ((cc & 0xC0) != 0x80) return 0;
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        /* reject overlong forms, surrogates and out-of-range code points */
+        if (need == 1 && cp < 0x80) return 0;
+        if (need == 2 && (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF))) return 0;
+        if (need == 3 && (cp < 0x10000 || cp > 0x10FFFF)) return 0;
+        i += (size_t)need + 1;
+    }
+    return 1;
+}
+
+static const unsigned short cp1252_high[32] = {
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+    0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
+};
+
+static int enc_kind(const char *name)
+{
+    char buf[32];
+    size_t i, n;
+    if (!name) return 0;                     /* 0 = UTF-8 */
+    n = strlen(name);
+    if (n >= sizeof(buf)) n = sizeof(buf) - 1;
+    for (i = 0; i < n; i++) {
+        char c = name[i];
+        buf[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    buf[n] = '\0';
+    if (strcmp(buf, "utf-8") == 0 || strcmp(buf, "utf8") == 0) return 0;
+    if (strcmp(buf, "iso-8859-1") == 0 || strcmp(buf, "latin1") == 0 ||
+        strcmp(buf, "iso8859-1") == 0) return 1;
+    if (strcmp(buf, "windows-1252") == 0 || strcmp(buf, "cp1252") == 0 ||
+        strcmp(buf, "win-1252") == 0) return 2;
+    if (strcmp(buf, "ascii") == 0 || strcmp(buf, "us-ascii") == 0) return 3;
+    return -1;
+}
+
+static int cp1252_encode(unsigned int cp, unsigned char *out)
+{
+    int i;
+    if (cp < 0x80 || (cp >= 0xA0 && cp <= 0xFF)) { *out = (unsigned char)cp; return 1; }
+    for (i = 0; i < 32; i++) {
+        if (cp1252_high[i] == cp) { *out = (unsigned char)(0x80 + i); return 1; }
+    }
+    return 0;
+}
+
+/* JHP strings are always UTF-8 text, so transcoding is code-point level:
+ * a character that the target charset cannot represent becomes '?'.  The
+ * result itself stays UTF-8 (there is no byte-string type to hand back).
+ */
+static JSValue mb_convert_encoding(jhp_args *a)
+{
+    size_t len = 0, cap, used = 0, i = 0;
+    const char *src = jhp_arg_string(a, 0, &len);
+    const char *to_s = a->argc >= 2 ? jhp_arg_string(a, 1, NULL) : NULL;
+    int to = enc_kind(to_s);
+    char *out;
+
+    if (!src)
+        return jhp_ret_string(a, "");
+    if (to < 0)
+        return jhp_ret_null(a);
+    if (to == 0)
+        return jhp_ret_string_len(a, src, len);
+
+    cap = len + 8;
+    out = (char *)malloc(cap);
+    if (!out)
+        return jhp_ret_null(a);
+    while (i < len) {
+        unsigned int cp, keep = 1;
+        unsigned char b[4];
+        int adv = u8_decode((const unsigned char *)src + i, len - i, &cp);
+        int n, k;
+        if (adv <= 0)
+            break;
+        i += (size_t)adv;
+        if (to == 3)
+            keep = cp < 0x80;
+        else if (to == 1)
+            keep = cp <= 0xFF;
+        else {
+            unsigned char tmp;
+            keep = cp1252_encode(cp, &tmp);
+        }
+        if (!keep)
+            cp = '?';
+        if (cp < 0x80) { b[0] = (unsigned char)cp; n = 1; }
+        else if (cp < 0x800) { b[0] = (unsigned char)(0xC0 | (cp >> 6)); b[1] = (unsigned char)(0x80 | (cp & 0x3F)); n = 2; }
+        else if (cp < 0x10000) { b[0] = (unsigned char)(0xE0 | (cp >> 12)); b[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F)); b[2] = (unsigned char)(0x80 | (cp & 0x3F)); n = 3; }
+        else { b[0] = (unsigned char)(0xF0 | (cp >> 18)); b[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F)); b[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F)); b[3] = (unsigned char)(0x80 | (cp & 0x3F)); n = 4; }
+        if (used + (size_t)n + 1 > cap) {
+            char *grown;
+            cap = (used + (size_t)n + 1) * 2;
+            grown = (char *)realloc(out, cap);
+            if (!grown) { free(out); return jhp_ret_null(a); }
+            out = grown;
+        }
+        for (k = 0; k < n; k++) out[used++] = (char)b[k];
+    }
+    return jhp_ret_string_len(a, out, used);
+}
+
+static JSValue mb_check_encoding(jhp_args *a)
+{
+    size_t len = 0;
+    const char *s = jhp_arg_string(a, 0, &len);
+    const char *enc = a->argc >= 2 ? jhp_arg_string(a, 1, NULL) : NULL;
+    int kind = enc_kind(enc);
+    if (!s) return jhp_ret_bool(a, 1);
+    if (kind == 0) return jhp_ret_bool(a, u8_valid((const unsigned char *)s, len));
+    if (kind == 3) {
+        size_t i;
+        for (i = 0; i < len; i++)
+            if ((unsigned char)s[i] >= 0x80) return jhp_ret_bool(a, 0);
+        return jhp_ret_bool(a, 1);
+    }
+    return jhp_ret_bool(a, kind >= 0);        /* single byte encodings always fit */
+}
+
 static const jhp_function_entry mb_functions[] = {
     { "mb_strlen", mb_strlen, 1 },
     { "mb_substr", mb_substr, 3 },
@@ -275,6 +417,8 @@ static const jhp_function_entry mb_functions[] = {
     { "mb_strtoupper", mb_strtoupper, 1 },
     { "mb_str_split", mb_str_split, 2 },
     { "mb_strwidth", mb_strwidth, 1 },
+    { "mb_convert_encoding", mb_convert_encoding, 3 },
+    { "mb_check_encoding", mb_check_encoding, 2 },
     { NULL, NULL, 0 }
 };
 

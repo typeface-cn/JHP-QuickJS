@@ -1,0 +1,29 @@
+# PHP core function inventory used by tools/php_coverage.py.
+# One category per line: "category: name name name ...".
+# Taken from the PHP manual function reference (funcref.php), trimmed to the
+# functions a template runtime can reasonably offer.  Edit this file to
+# re-scope the audit.
+字符串: strlen strtoupper strtolower ucfirst lcfirst ucwords trim ltrim rtrim substr substr_count substr_compare substr_replace strpos stripos strrpos strripos strstr stristr strrchr strpbrk strspn strcspn strrev str_repeat str_pad str_replace str_ireplace strtr sprintf printf vsprintf number_format str_split explode implode nl2br wordwrap chunk_split htmlspecialchars html_entity_decode strip_tags addslashes stripslashes addcslashes stripcslashes quotemeta chr ord strcmp strcasecmp strncmp strncasecmp strnatcmp strnatcasecmp similar_text levenshtein soundex metaphone count_chars str_word_count str_getcsv md5 sha1 crc32 bin2hex hex2bin
+数组: array_keys array_values array_merge array_merge_recursive array_combine array_flip array_fill array_fill_keys array_pad array_slice array_splice array_shift array_unshift array_pop array_push array_search in_array array_key_exists array_key_first array_key_last array_reverse array_unique array_sum array_product array_count_values array_diff array_diff_key array_diff_assoc array_intersect array_intersect_key array_intersect_assoc array_filter array_map array_reduce array_walk array_walk_recursive array_chunk array_column array_replace array_replace_recursive array_rand shuffle sort rsort asort arsort ksort krsort usort uasort uksort array_multisort array_is_list count compact extract range current next prev reset end key
+数学: abs ceil floor round fmod intdiv fdiv pow sqrt exp log log10 log2 log1p expm1 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh pi deg2rad rad2deg hypot base_convert bindec decbin hexdec dechex octdec decoct is_nan is_finite is_infinite max min rand mt_rand mt_srand mt_getrandmax random_int random_bytes lcg_value number_format
+日期时间: time microtime hrtime mktime gmmktime strtotime date gmdate idate getdate checkdate date_default_timezone_get date_default_timezone_set cal_days_in_month
+文件系统: fopen fclose fread fwrite fgets fgetc feof fseek ftell rewind fflush fpassthru fgetcsv fputcsv tmpfile file file_get_contents file_put_contents file_exists is_file is_dir is_readable is_writable is_executable filesize filemtime filectime fileatime fileperms filetype unlink rename copy mkdir rmdir scandir glob realpath pathinfo basename dirname chdir getcwd tempnam sys_get_temp_dir disk_free_space touch chmod chown stat lstat clearstatcache fnmatch link symlink readlink parse_ini_file readfile fstat flock
+目录: opendir readdir closedir rewinddir dir
+程序执行: exec shell_exec system passthru escapeshellarg escapeshellcmd proc_open proc_close
+错误处理: error_log error_reporting trigger_error set_error_handler restore_error_handler error_get_last error_clear_last
+输出控制: ob_start ob_get_contents ob_get_level ob_get_clean ob_end_clean ob_end_flush ob_flush flush
+变量处理: var_dump var_export print_r serialize unserialize settype gettype get_debug_type intval floatval strval boolval is_array is_bool is_float is_int is_null is_numeric is_object is_scalar is_string is_callable is_iterable is_countable isset empty compact extract get_defined_vars
+类与对象: class_exists interface_exists method_exists property_exists get_class get_parent_class get_object_vars get_class_methods is_a is_subclass_of spl_autoload_register spl_object_hash
+函数处理: function_exists call_user_func call_user_func_array func_get_args func_num_args func_get_arg
+正则: preg_match preg_match_all preg_replace preg_replace_callback preg_split preg_quote preg_grep preg_last_error
+JSON: json_encode json_decode json_last_error json_last_error_msg
+哈希: md5 sha1 crc32 hash hash_algos hash_hmac hash_file hash_equals password_hash password_verify password_get_info password_needs_rehash crypt
+URL: urlencode urldecode rawurlencode rawurldecode http_build_query parse_url parse_str base64_encode base64_decode
+HTTP: header headers_sent headers_list http_response_code setcookie setrawcookie get_headers
+Session: session_start session_id session_name session_destroy session_unset session_status session_regenerate_id
+多字节字符串: mb_strlen mb_substr mb_strpos mb_strtolower mb_strtoupper mb_str_split mb_strwidth mb_convert_encoding mb_check_encoding
+杂项: php_sapi_name phpversion phpinfo version_compare memory_get_usage memory_get_peak_usage ignore_user_abort connection_status connection_aborted sleep usleep exit die constant defined define sys_getloadavg getenv putenv
+字符类型检测: ctype_digit ctype_alpha ctype_alnum ctype_space ctype_upper ctype_lower ctype_punct ctype_xdigit
+过滤器: filter_var filter_input filter_has_var filter_list
+压缩: gzcompress gzuncompress gzencode gzdecode
+网络: gethostbyname gethostbyaddr checkdnsrr fsockopen pfsockopen

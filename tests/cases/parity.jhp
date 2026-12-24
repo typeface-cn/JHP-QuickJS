@@ -1,0 +1,241 @@
+<?js
+/*
+ * parity.jhp - one assertion per PHP manual family that 0.9.13 filled in.
+ * The point is not to test every function but to keep the new surface honest:
+ * if any of these families regress, this case fails loudly.
+ */
+function ok(cond, what) {
+    if (!cond) throw new Error('parity: ' + what);
+}
+
+/* ---- math --------------------------------------------------------- */
+ok(Math.abs(exp(0) - 1) < 1e-12, 'exp');
+ok(Math.abs(log(8, 2) - 3) < 1e-12, 'log base');
+ok(Math.abs(log10(1000) - 3) < 1e-12, 'log10');
+ok(Math.abs(log2(8) - 3) < 1e-12, 'log2');
+ok(Math.abs(sin(0)) < 1e-12 && Math.abs(cos(0) - 1) < 1e-12, 'sin/cos');
+ok(Math.abs(atan2(0, 1)) < 1e-12, 'atan2');
+ok(Math.abs(deg2rad(180) - Math.PI) < 1e-12, 'deg2rad');
+ok(Math.abs(rad2deg(Math.PI) - 180) < 1e-12, 'rad2deg');
+ok(hypot(3, 4) === 5, 'hypot');
+ok(intdiv(7, 2) === 3 && intdiv(-7, 2) === -3, 'intdiv');
+ok(fdiv(1, 0) === Infinity && is_infinite(fdiv(1, 0)), 'fdiv/is_infinite');
+ok(is_nan(fdiv(0, 0)), 'fdiv 0/0');
+ok(mt_getrandmax() === 2147483647, 'mt_getrandmax');
+ok(lcg_value() >= 0 && lcg_value() < 1, 'lcg_value');
+ok(Math.abs(tanh(0)) < 1e-12 && Math.abs(asinh(sinh(1)) - 1) < 1e-9, 'hyperbolic');
+
+/* ---- strings ------------------------------------------------------ */
+ok(strrchr('/a/b/c.txt', '/') === '/c.txt', 'strrchr');
+ok(strripos('Hello', 'L') === 3, 'strripos');
+ok(strripos('Hello', 'z') === false, 'strripos miss');
+ok(strspn('42abc', '0123456789') === 2, 'strspn');
+ok(strcspn('abc42', '0123456789') === 3, 'strcspn');
+ok(substr_compare('Hello', 'Hell', 0, 4) === 0, 'substr_compare');
+ok(substr_compare('Hello', 'hell', 0, 4) !== 0, 'substr_compare case');
+ok(substr_replace('Hello', 'J', 0, 1) === 'Jello', 'substr_replace');
+ok(addcslashes("a\nb", "\n") === 'a\\nb', 'addcslashes');
+ok(stripcslashes('a\\nb') === "a\nb", 'stripcslashes');
+ok(strnatcmp('img12', 'img2') > 0, 'strnatcmp');
+ok(strnatcasecmp('IMG12', 'img2') > 0, 'strnatcasecmp');
+ok(count_chars('ab', 3) === 'ab', 'count_chars used');
+ok(count_chars('aab', 1)['97'] === 2, 'count_chars counts');
+var csv = str_getcsv('a,"b,c",d');
+ok(csv.length === 3 && csv[1] === 'b,c', 'str_getcsv');
+
+/* ---- arrays ------------------------------------------------------- */
+var cv = array_count_values([1, 1, '1', 2]);
+ok(cv['1'] === 3 && cv['2'] === 1, 'array_count_values');
+var dk = array_diff_key({a: 1, b: 2}, {a: 9});
+ok(dk.b === 2 && dk.a === undefined, 'array_diff_key');
+var ik = array_intersect_key({a: 1, b: 2}, {b: 9});
+ok(ik.b === 2 && ik.a === undefined, 'array_intersect_key');
+var da = array_diff_assoc({a: 1, b: 2}, {a: 1});
+ok(da.b === 2 && da.a === undefined, 'array_diff_assoc');
+var ia = array_intersect_assoc({a: 1, b: 2}, {a: 1, b: 3});
+ok(ia.a === 1 && ia.b === undefined, 'array_intersect_assoc');
+var rp = array_replace({a: 1, b: 2}, {a: 9, c: 3});
+ok(rp.a === 9 && rp.b === 2 && rp.c === 3, 'array_replace');
+var rr = array_replace_recursive({a: {x: 1}}, {a: {y: 2}});
+ok(rr.a.x === 1 && rr.a.y === 2, 'array_replace_recursive');
+var seen = [];
+array_walk_recursive({a: 1, b: {c: 2}}, function (v, k) { seen.push(k + '=' + v); });
+ok(seen.join(',') === 'a=1,c=2', 'array_walk_recursive');
+var c1 = [3, 1, 2], c2 = ['c', 'a', 'b'];
+array_multisort(c1, SORT_ASC, SORT_NUMERIC, c2);
+ok(c1.join('') === '123' && c2.join('') === 'abc', 'array_multisort');
+
+/* ---- variable handling -------------------------------------------- */
+ok(is_iterable([]) && is_iterable({}) && !is_iterable('x'), 'is_iterable');
+ok(is_countable([]) && !is_countable(1), 'is_countable');
+ok(get_debug_type(1) === 'int' && get_debug_type(1.5) === 'float', 'get_debug_type');
+ok(get_debug_type([]) === 'array' && get_debug_type(null) === 'null', 'get_debug_type 2');
+
+/* ---- classes / objects -------------------------------------------- */
+class Animal { constructor(n) { this.name = n; } speak() { return this.name + '!'; } }
+class Dog extends Animal { bark() { return 'woof'; } }
+/* templates run inside a function, so publish the classes the way PHP code
+   would see them globally; class_exists()/is_a("Dog") then resolve by name */
+globalThis.Animal = Animal;
+globalThis.Dog = Dog;
+var d = new Dog('rex');
+ok(get_class(d) === 'Dog', 'get_class');
+ok(get_parent_class(d) === 'Animal', 'get_parent_class');
+ok(method_exists(d, 'bark') && method_exists(d, 'speak'), 'method_exists');
+ok(method_exists('Dog', 'speak'), 'method_exists inherited by name');
+ok(property_exists(d, 'name'), 'property_exists');
+ok(class_exists('Dog') && !class_exists('Nope'), 'class_exists');
+ok(is_a(d, 'Dog') && is_a(d, 'Animal') && is_subclass_of(d, 'Animal'), 'is_a/is_subclass_of');
+ok(get_object_vars(d).name === 'rex', 'get_object_vars');
+var methods = get_class_methods('Dog');
+ok(methods.join(',').indexOf('bark') >= 0, 'get_class_methods');
+ok(/^[0-9a-f]{16}$/.test(spl_object_hash(d)), 'spl_object_hash');
+
+/* ---- function handling -------------------------------------------- */
+ok(call_user_func('strtoupper', 'ab') === 'AB', 'call_user_func');
+ok(call_user_func_array('max', [1, 5, 3]) === 5, 'call_user_func_array');
+
+/* ---- PCRE ---------------------------------------------------------- */
+ok(preg_replace_callback('/(\\d+)/', function (m) { return m[1] * 2; }, 'a1b22') === 'a2b44',
+   'preg_replace_callback');
+ok(preg_last_error() === 0, 'preg_last_error');
+
+/* ---- hash ---------------------------------------------------------- */
+ok(hash_algos().join(',').indexOf('sha256') >= 0, 'hash_algos');
+ok(hash_pbkdf2('sha1', 'password', 'salt', 1, 20) === '0c60c80f961f0e71f3a9b524af6012062fe037a6',
+   'hash_pbkdf2 sha1 vector');
+ok(password_needs_rehash(password_hash('pw'), PASSWORD_DEFAULT) === false, 'password_needs_rehash');
+
+/* ---- date / time --------------------------------------------------- */
+ok(idate('Y') === new Date().getFullYear(), 'idate Y');
+ok(getdate(0).year === 1970 && getdate(0).mon === 1, 'getdate epoch');
+ok(cal_days_in_month(0, 2, 2024) === 29 && cal_days_in_month(0, 2, 2023) === 28,
+   'cal_days_in_month');
+
+/* ---- filesystem ----------------------------------------------------- */
+var tmp = tempnam(sys_get_temp_dir(), 'jhp');
+ok(tmp !== false, 'tempnam');
+ok(file_put_contents(tmp, "a\nb\n") === 4, 'file_put_contents');
+ok(file_put_contents(tmp, "c\n", FILE_APPEND) === 2, 'file_put_contents append');
+ok(file(tmp).length === 3, 'file()');
+ok(file(tmp, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)[0] === 'a', 'file() flags');
+var st = stat(tmp);
+ok(st !== false && st.size === 6, 'stat size');
+ok(st[7] === st.size, 'stat numeric index');
+ok(lstat(tmp) !== false, 'lstat');
+ok(fileperms(tmp) !== false && filetype(tmp) === 'file', 'fileperms/filetype');
+ok(filectime(tmp) !== false && fileatime(tmp) !== false, 'filectime/fileatime');
+ok(is_readable(tmp) && is_writable(tmp), 'is_readable/is_writable');
+ok(disk_free_space(sys_get_temp_dir()) > 0, 'disk_free_space');
+var fh = fopen(tmp, 'r');
+ok(fgetc(fh) === 'a', 'fgetc');
+var fs2 = fstat(fh);
+ok(fs2 !== false && fs2.size === 6, 'fstat');
+fclose(fh);
+var csvf = tempnam(sys_get_temp_dir(), 'jhpcsv');
+var ch = fopen(csvf, 'w');
+ok(fputcsv(ch, ['x', 'y,z']) > 0, 'fputcsv');
+fclose(ch);
+var rh = fopen(csvf, 'r');
+var row = fgetcsv(rh);
+fclose(rh);
+ok(row[0] === 'x' && row[1] === 'y,z', 'fgetcsv');
+unlink(csvf);
+ok(fnmatch('*.jhp', 'a.jhp') && !fnmatch('*.jhp', 'a.txt'), 'fnmatch');
+var inip = tempnam(sys_get_temp_dir(), 'jhpini');
+file_put_contents(inip, "; comment\nname = \"jhp\"\nflag = on\n");
+var ini = parse_ini_file(inip);
+ok(ini.name === 'jhp' && ini.flag === '1', 'parse_ini_file');
+unlink(inip);
+var dh = opendir('.');
+ok(dh !== false, 'opendir');
+var seenNames = [], nm;
+while ((nm = readdir(dh)) !== false) seenNames.push(nm);
+closedir(dh);
+ok(seenNames.indexOf('.') >= 0 && seenNames.indexOf('..') >= 0, 'readdir');
+var dObj = dir('.');
+ok(dObj !== false && typeof dObj.read === 'function', 'dir()');
+dObj.close();
+var tf = tmpfile();
+ok(tf !== false, 'tmpfile');
+fwrite(tf, 'hey');
+ok(rewind(tf) === true && fread(tf, 3) === 'hey', 'tmpfile round trip');
+fclose(tf);
+if (JHP_OS !== 'WINNT') {
+    ok(chmod(tmp, 384) === true, 'chmod');           /* 0600 */
+    ok((fileperms(tmp) & 511) === 384, 'chmod took effect');
+}
+ok(touch(tmp, 1700000000) === true, 'touch');
+ok(filemtime(tmp) === 1700000000, 'touch mtime');
+ok(clearstatcache() === null, 'clearstatcache');
+unlink(tmp);
+
+/* ---- program execution ---------------------------------------------- */
+ok(escapeshellcmd('a;b') === 'a\\;b', 'escapeshellcmd');
+ok(escapeshellarg('a b').indexOf('a b') > 0, 'escapeshellarg');
+if (JHP_OS !== 'WINNT') {
+    var outLines = [], code = {};
+    var last = exec('printf "one\ntwo"', outLines, code);
+    ok(last === 'two' && outLines.length === 2 && code.value === 0, 'exec');
+    ok(shell_exec('printf hi') === 'hi', 'shell_exec');
+}
+
+/* ---- error handling -------------------------------------------------- */
+var oldLevel = error_reporting(E_ALL & ~E_NOTICE);
+ok((oldLevel & E_NOTICE) === E_NOTICE, 'error_reporting returns old level');
+var caughtErr = null;
+set_error_handler(function (no, msg) { caughtErr = no + ':' + msg; return true; });
+trigger_error('boom', E_USER_WARNING);
+restore_error_handler();
+ok(caughtErr === E_USER_WARNING + ':boom', 'set_error_handler');
+var le = error_get_last();
+ok(le && le.message === 'boom', 'error_get_last');
+error_clear_last();
+ok(error_get_last() === null, 'error_clear_last');
+error_reporting(oldLevel);
+
+/* ---- misc ------------------------------------------------------------ */
+ok(php_sapi_name() === 'cli', 'php_sapi_name');
+ok(phpversion() === JHP_VERSION, 'phpversion');
+ok(version_compare('1.0', '1.0.0') === 0, 'version_compare equal');
+ok(version_compare('1.0dev', '1.0') < 0, 'version_compare dev');
+ok(version_compare('1.0pl1', '1.0') > 0, 'version_compare pl');
+ok(version_compare('2.0', '1.9', '>') === true, 'version_compare op');
+ok(connection_status() === 0, 'connection_status');
+ok(Array.isArray(headers_list()), 'headers_list');
+
+/* ---- ctype ------------------------------------------------------------ */
+ok(ctype_digit('123') && !ctype_digit('12a'), 'ctype_digit');
+ok(ctype_alpha('abc') && ctype_alnum('a1') && !ctype_alnum('a-'), 'ctype_alpha/alnum');
+ok(ctype_space(" \t\n") && ctype_upper('AB') && ctype_lower('ab'), 'ctype_space/upper/lower');
+ok(ctype_punct('!?') && ctype_xdigit('aF09') && !ctype_xdigit('g'), 'ctype_punct/xdigit');
+
+/* ---- filter ----------------------------------------------------------- */
+ok(filter_var('12', FILTER_VALIDATE_INT) === 12, 'filter int');
+ok(filter_var('x', FILTER_VALIDATE_INT) === false, 'filter int fail');
+ok(filter_var('1.5', FILTER_VALIDATE_FLOAT) === 1.5, 'filter float');
+ok(filter_var('on', FILTER_VALIDATE_BOOLEAN) === true, 'filter bool');
+ok(filter_var('a@b.co', FILTER_VALIDATE_EMAIL) === 'a@b.co', 'filter email');
+ok(filter_var('http://x/y', FILTER_VALIDATE_URL) === 'http://x/y', 'filter url');
+ok(filter_var('<b>', FILTER_SANITIZE_SPECIAL_CHARS) === '&lt;b&gt;', 'filter sanitize');
+ok(filter_var('12abc', FILTER_SANITIZE_NUMBER_INT) === '12', 'filter number_int');
+ok(filter_list().length > 0, 'filter_list');
+ok(filter_has_var(INPUT_SERVER, 'REQUEST_METHOD') === true, 'filter_has_var');
+
+/* ---- bytes vs characters, mbstring, process/env extras ---------------- */
+ok(bin2hex("中") === "e4b8ad", 'bin2hex counts UTF-8 bytes');
+ok(strlen("中文h\u00e9llo") === 12, 'strlen counts UTF-8 bytes');
+ok(mb_convert_encoding("中文\u00e9", "ISO-8859-1", "UTF-8") === "??\u00e9", 'mb_convert_encoding');
+ok(mb_convert_encoding("abc", "UTF-8", "UTF-8") === "abc", 'mb_convert_encoding identity');
+ok(mb_check_encoding("中文", "UTF-8") === true, 'mb_check_encoding utf-8');
+ok(mb_check_encoding("abc", "ASCII") === true, 'mb_check_encoding ascii');
+ok(mb_check_encoding("\u00e9", "ASCII") === false, 'mb_check_encoding ascii reject');
+var _la = sys_getloadavg();
+ok(_la === false || (is_array(_la) && _la.length === 3), 'sys_getloadavg shape');
+ok(chown("/nonexistent/jhp-parity", 0) === false, 'chown missing file');
+ok(chmod("/nonexistent/jhp-parity", 0644) === false, 'chmod missing file');
+ok(is_string(php_sapi_name()) && php_sapi_name().length > 0, 'php_sapi_name');
+ok(version_compare("1.0.1", "1.0", ">") === true, 'version_compare');
+
+echo "parity OK\n";
+js?>

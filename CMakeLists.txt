@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.12 LANGUAGES C)
+project(jhp VERSION 0.9.13 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -160,6 +160,7 @@ set(JHP_CORE_SOURCES
     src/core/jhp_request.c
     src/core/jhp_builtins.c
     src/core/jhp_std_fs.c
+    src/core/jhp_std_sys.c
     src/core/jhp_std_os.c
     src/core/jhp_std_hash.c
     src/core/jhp_std_http.c
@@ -246,10 +247,12 @@ endif()
 if(JHP_BUILD_APACHE)
     set(JHP_APACHE_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/apache/include"
         CACHE PATH "Apache httpd include directory")
-    if(NOT EXISTS "${JHP_APACHE_INCLUDE_DIR}/httpd.h" AND NOT WIN32)
+    if(NOT WIN32 AND (NOT EXISTS "${JHP_APACHE_INCLUDE_DIR}/httpd.h"
+                      OR JHP_APACHE_INCLUDE_DIR MATCHES "third_party/apache"))
         # Linux/macOS: fall back to the installed httpd dev package so the
         # module can be built (and loaded by a real httpd) without the
-        # Apache Lounge download.
+        # Apache Lounge download.  The third_party tree only ever holds the
+        # Windows header set, so on Linux it is treated as "not found".
         foreach(cand /usr/include/apache2 /usr/local/include/apache2
                      /usr/include/httpd /opt/homebrew/include/httpd)
             if(EXISTS "${cand}/httpd.h")
@@ -466,6 +469,8 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_echo_if PROPERTIES PASS_REGULAR_EXPRESSION "echo_if OK")
     add_test(NAME cli_compat COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/compat.jhp)
     set_tests_properties(cli_compat PROPERTIES PASS_REGULAR_EXPRESSION "compat OK")
+    add_test(NAME cli_parity COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/parity.jhp)
+    set_tests_properties(cli_parity PROPERTIES PASS_REGULAR_EXPRESSION "parity OK")
     add_test(NAME cli_lint_error COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/bad.jhp)
     set_tests_properties(cli_lint_error PROPERTIES WILL_FAIL TRUE)
     if(JHP_BUILD_CGI)

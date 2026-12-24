@@ -428,7 +428,8 @@ int jhp_install_builtins(JSContext *ctx, jhp_request *r)
     JS_SetPropertyStr(ctx, global, "__jhp", jhp);
     JS_FreeValue(ctx, global);
 
-    if (jhp_install_fs(ctx, r) != 0 || jhp_install_os(ctx) != 0 ||
+    if (jhp_install_fs(ctx, r) != 0 || jhp_install_sys(ctx, r) != 0 ||
+        jhp_install_os(ctx) != 0 ||
         jhp_install_hash(ctx) != 0 || jhp_install_http(ctx, r) != 0) {
         return -1;
     }

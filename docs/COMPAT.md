@@ -161,13 +161,35 @@ UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
 
 ## 明确未实现
 
-- 类/命名空间与自动加载（模板里直接写 ES 的 `class`，但没有 `spl_autoload`、`class_exists`）。
-- `compact()` / `extract()` / `set_error_handler()`：依赖 PHP 的符号表魔法，JS 里没有等价物。
+完整清单与"为什么"见 `docs/PHP-COVERAGE.md`（可跑 `python3 tools/php_coverage.py` 复核）。
+到 0.9.13 为止还缺的是这几类：
+
+- **需要引擎作用域**：`compact()` / `extract()` / `get_defined_vars()`、
+  `func_get_args()` / `func_num_args()` / `func_get_arg()`。JS 不把局部变量列表交给函数，
+  用 ES6 剩余参数 `function f(...args)` 代替。
+- **需要外部库**：`gzcompress` 系（zlib）、`gethostbyname`/`fsockopen` 系（socket 层）、
+  `get_headers`。JHP 除 QuickJS 外不引第三方库，这几类请写扩展或交给外部进程。
+- **语义不适用**：`proc_open`/`proc_close`（只有一次性捕获输出的 `exec`/`shell_exec`）、
+  `interface_exists`（JS 无 interface）、`crypt`（用 `password_hash`）、`metaphone`（用 `soundex`）。
 - `flock()`：保留函数名但始终返回 `false`（文件锁未接进运行时）。
 - 引用传递（`&$x`）：JS 没有引用，数组/对象天然共享。
-- `ext\jhp_pdo`、`jhp_curl`、`jhp_gd`、`jhp_openssl` 尚未提供；`fetch()` 依赖 QuickJS 的宿主注入，
-  目前 HTTP 客户端请用 `__jhp` 之外的宿主能力或在扩展里实现。
+- `ext\jhp_pdo`、`jhp_curl`、`jhp_gd`、`jhp_openssl` 尚未提供；HTTP 客户端请用宿主能力或在扩展里实现。
 - 输出压缩、OPcache 之类的字节码缓存（模板编译缓存已覆盖大部分收益）。
+
+## 0.9.13 补充（PHP 手册对位）
+
+- **字符串是 UTF-8 文本，不是字节数组。** `strlen("中文")` = 6（与 PHP 的 UTF-8 字节数一致），
+  `bin2hex()` 走 UTF-8 字节视图；`hex2bin()` 拼出的必须是合法 UTF-8，非法字节会被
+  QuickJS 替换成 U+FFFD——运行时没有"非法字节串"这种值。
+- **`mb_convert_encoding()` 是码点级转换。** 目标字符集表示不了的字符变成 `?`，
+  结果仍是 UTF-8 文本；不存在把 Latin-1 原始字节交回脚本的路径。
+- **模板里的 `class` / `function` 声明不挂到全局。** 模板体是 `(function(){ ... })()`，
+  要按名字查（`class_exists('X')`、`is_a($o, 'X')`、`call_user_func('X::m')`）得先
+  `globalThis.X = X;`；内建类型和 `globalThis` 上的名字不受影响。
+- **`mb_check_encoding()` 只对 UTF-8/ASCII 有意义**：其它单字节字符集一律返回 `true`
+  （任何字节序列都能当单字节字符集解释）。
+- `chown()` 在 Windows 上恒为 `false`（无法用这种方式改属主）；`readlink()` 在 Windows
+  走 `GetFinalPathNameByHandleA`，返回的是最终路径而不是链接目标原文。
 
 ## 0.9.4 补充
 
