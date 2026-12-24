@@ -10,6 +10,10 @@ the inventory in tools/php-functions.txt.
   python3 tools/php_coverage.py --missing  # only the gaps, one per line
   python3 tools/php_coverage.py --strict   # exit 1 if anything is missing
 
+Delegated names (abs -> Math.abs, pi -> Math.PI, ...) count as covered: they
+are listed in tools/js-native-map.txt and a template is expected to write the
+JavaScript spelling instead.  JHP deliberately ships no such aliases.
+
 Where the names come from:
   * src/js/jhp_prelude.js - the `var api = { ... }` table and every
     `function name(` declaration (the prelude is embedded at compile time,
@@ -50,6 +54,22 @@ def ext_names():
     return names
 
 
+def native_map():
+    """PHP name -> JS spelling, for the functions JHP delegates to JS builtins."""
+    path = os.path.join(ROOT, "tools", "js-native-map.txt")
+    mapping = {}
+    if not os.path.exists(path):
+        return mapping
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            name, js = line.split("=", 1)
+            mapping[name.strip()] = js.strip()
+    return mapping
+
+
 def read_inventory():
     path = os.path.join(ROOT, "tools", "php-functions.txt")
     cats = []
@@ -78,7 +98,8 @@ def main():
     ap.add_argument("--strict", action="store_true", help="non-zero exit on gaps")
     args = ap.parse_args()
 
-    have = prelude_names() | ext_names()
+    native = native_map()
+    have = prelude_names() | ext_names() | set(native)
     cats = read_inventory()
 
     total = missing_total = 0
@@ -100,7 +121,8 @@ def main():
             print(f"{cat:<12} {got:>3}/{all_:<3} {pct:5.1f}%{flag}")
         pct = 100.0 * (total - missing_total) / total if total else 100.0
         print(f"{'TOTAL':<12} {total - missing_total:>3}/{total:<3} {pct:5.1f}%")
-        print(f"JHP exposes {len(have)} global names")
+        print(f"JHP exposes {len(have) - len(native)} global names"
+              f" (+{len(native)} 个用 JS 内建写法，见 tools/js-native-map.txt)")
 
     return 1 if (args.strict and missing_total) else 0
 

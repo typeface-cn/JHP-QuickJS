@@ -13,11 +13,11 @@ function ok(cond, name) {
 /* ---- hashing ---------------------------------------------------------- */
 ok(sha512("abc") === "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a" +
                      "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f", 'sha512("abc")');
-ok(crypt("pass", "$1$salt$") === "$1$salt$M6xQvx9eSlM4zTu69di5B/", 'crypt md5-crypt');
-ok(crypt("pass", "$5$salt$") === "$5$salt$BVuUtQaoLQNxrhdvvoTwUW5F0BihI9JdpEEgVrKrp6C", 'crypt sha256-crypt');
-ok(crypt("pass", "$6$salt$") === "$6$salt$3aEJgflnzWuw1O3tr0IYSmhUY0cZ7iBQeBP392T7RXjLP3TKKu3ddIapQaCpbD4p9ioeGaVIjOHaym7HvCuUm0", 'crypt sha512-crypt');
-ok(crypt("pass", "$5$rounds=1000$salt$") === "$5$rounds=1000$salt$efY5sspsB5/gVjNHhKGPaSGUZTuv/YYWBIxMInXRsA.", 'crypt rounds=');
-ok(crypt("a", "$6$saltsaltsaltsalt$") === "$6$saltsaltsaltsalt$DP7RKwIAffNVkse07h81vGJPWDF76gNeAC4uPJCCkFWHLPik.W93LLqJrcFH.34lltMy/1Fnyp4XpnITscBtA.", 'crypt long salt');
+ok(crypt('pass', '$1$salt$') === '$1$salt$M6xQvx9eSlM4zTu69di5B/', 'crypt md5-crypt');
+ok(crypt('pass', '$5$salt$') === '$5$salt$BVuUtQaoLQNxrhdvvoTwUW5F0BihI9JdpEEgVrKrp6C', 'crypt sha256-crypt');
+ok(crypt('pass', '$6$salt$') === '$6$salt$3aEJgflnzWuw1O3tr0IYSmhUY0cZ7iBQeBP392T7RXjLP3TKKu3ddIapQaCpbD4p9ioeGaVIjOHaym7HvCuUm0', 'crypt sha512-crypt');
+ok(crypt("pass", '$5$rounds=1000$salt$') === '$5$rounds=1000$salt$efY5sspsB5/gVjNHhKGPaSGUZTuv/YYWBIxMInXRsA.', 'crypt rounds=');
+ok(crypt("a", '$6$saltsaltsaltsalt$') === '$6$saltsaltsaltsalt$DP7RKwIAffNVkse07h81vGJPWDF76gNeAC4uPJCCkFWHLPik.W93LLqJrcFH.34lltMy/1Fnyp4XpnITscBtA.', 'crypt long salt');
 
 /* ---- zlib ------------------------------------------------------------- */
 var payload = "hello world hello world 中文 ✓";

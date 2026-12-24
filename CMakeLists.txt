@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.17 LANGUAGES C)
+project(jhp VERSION 0.9.21 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -478,6 +478,15 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_echo_if PROPERTIES PASS_REGULAR_EXPRESSION "echo_if OK")
     add_test(NAME cli_compat COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/compat.jhp)
     set_tests_properties(cli_compat PROPERTIES PASS_REGULAR_EXPRESSION "compat OK")
+
+    # the PHP language surface a template actually uses: literals, foreach,
+    # the alternative control syntax, string interpolation
+    add_test(NAME cli_php_syntax COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/php-syntax.jhp)
+    set_tests_properties(cli_php_syntax PROPERTIES PASS_REGULAR_EXPRESSION "PHP-SYNTAX OK")
+
+    # default timezone + DST rules, identical on Linux and Windows
+    add_test(NAME cli_time COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/time.jhp)
+    set_tests_properties(cli_time PROPERTIES PASS_REGULAR_EXPRESSION "TIME OK")
     add_test(NAME cli_parity COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/parity.jhp)
     set_tests_properties(cli_parity PROPERTIES PASS_REGULAR_EXPRESSION "parity OK")
     add_test(NAME cli_functions COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/functions.jhp)

@@ -1,4 +1,88 @@
+## 0.9.21
+
+再收一层：**「一个 JS 内建方法就够」的包装也不留了**（对 0.9.20 的 30 个纯别名再补 17 个）：
+
+| 删除 | 模板里改写为 |
+| --- | --- |
+| `str_replace` | `s.replaceAll(a, b)`（数组形式用正则或逐个 replaceAll） |
+| `str_repeat` | `s.repeat(n)` |
+| `str_contains` `str_starts_with` `str_ends_with` | `s.includes(n)` / `startsWith` / `endsWith` |
+| `array_push` `array_unshift` | `a.push(...)` / `a.unshift(...)`（返回新长度，与 PHP 相同） |
+| `array_pop` `array_shift` | `a.pop()` / `a.shift()`（空数组给 `undefined`） |
+| `is_array` `is_string` `is_bool` `is_int` `is_float` `is_null`（含 `is_integer`/`is_double`/`is_long`） | `Array.isArray` / `typeof` / `Number.isInteger` / `typeof v === 'number' && !Number.isInteger(v)` / `v == null` |
+| `rawurlencode` `rawurldecode` | `encodeURIComponent` / `decodeURIComponent`（保留字符集与 PHP 相同） |
+
+- `tools/js-native-map.txt` 从 30 条扩到 47 条；`php_coverage.py --strict` 仍 428/428，
+  全局名 537 → **518**。
+- 语料再摘 14 条（257 → **243**），`tests/cases/parity.jhp` 的 `is_array`/`is_string` 断言改用原生写法。
+- 留下的都是有真实差异的：`strlen`（UTF-8 字节数）、`implode`/`explode`（对象与 limit 形式）、
+  `trim`（charlist 参数）、`strpos`（找不到返回 `false`）、`in_array`（松散比较）、
+  `count`（对象/null）、`intval`/`boolval`（`"0"` 的真相）、`strtolower`（只动 ASCII）等，逐条写在
+  `docs/COMPAT.md`。
+
+## 0.9.20
+
+**去掉纯别名**：`abs` `ceil` `floor` `sqrt` `pow` `exp` `log10` `log2` `log1p` `expm1`
+`sin` `cos` `tan` `asin` `acos` `atan` `atan2` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh`
+`fmod` `hypot` `pi` `lcg_value` `is_nan` `is_finite` `is_infinite` 共 30 个全局名删除——
+它们和 JS 内建语义完全一致，模板里直接写 `Math.abs(x)`、`Number.isFinite(x)`。
+
+- 新增 `tools/js-native-map.txt`：PHP 名 → JS 写法的对账单，`tools/php_coverage.py`
+  把它算作「已覆盖」，`--strict` 仍是 428/428；全局名从 567 降到 537。
+- 语义与 JS 不同或 JS 没有的仍然保留同名函数：`round`（HALF_UP/precision/模式）、
+  `max`/`min`（吃数组）、`rand`/`mt_rand`、`intdiv`/`fdiv`、`deg2rad`/`rad2deg`、
+  进制转换、`log(x, base)` 等。
+- 符合性语料去掉 12 条只能靠别名跑的用例（269 → 257），`tests/cases/parity.jhp`
+  对应断言改成 `Math.*`/`Number.*`。
+- `docs/COMPAT.md` 的数学段改为「与 JS 同义的用内建、其余同名」两栏表。
+
+## 0.9.19
+
+编译器的几个边角修正，都是「照着 PHP 手册写出来、但 JHP 跑不对」的写法：
+
+- `echo (expr), $b;`：括号包住的首参后面跟逗号时按语句形式处理，不再丢掉后面的参数
+  （`echo(...)` 后面不跟逗号时仍是普通函数调用）。
+- `{$a[$k]}` 插值：下标是变量时不再被当成裸字面量键（此前 `"$k"` 被引号化，取到 `undefined`）。
+- `$a['k'][] = $v` / `$a[] = $v`：改成 `(a = a || []).push(v)`，未定义的槽位自动建数组，
+  与 PHP 的自动建索引一致。
+- `if (...):` 系列替代语法：上一行以 `//` 注释结尾时也能识别（以前会把 `:` 当语法错误）。
+- `tests/cases/php-syntax.jhp` 补运算符断言：`?:`、`.` 与 `.=`、空下标追加、按键追加。
+
 # 变更记录
+
+## 0.9.18
+
+补上 PHP 的语言层（模板真正天天用的部分），并让时区在 Windows 上可用
+
+- **`foreach`（新增）**：`foreach ($a as $v)` 与 `foreach ($a as $k => $v)` 编译成
+  `for...in` + 逐项取值；键按 PHP 语义还原成整数（`"01"` 仍是字符串）。两种写法都支持
+  `{ }` 与 `: ... endforeach;`，后者可以跨 `<?js ... js?>` 分块——整个模板本来就编译成
+  一个函数体，分块产生的花括号天然配平。`break`/`continue` 照常工作，嵌套循环各用
+  独立的迭代变量。
+- **数组字面量（新增）**：`['k' => 1]`、`array('k' => 1)`、混合键、计算键
+  （`[$k => 1]`）、嵌套字面量都会编译成 JS 字面量；键恰为 `0..n-1` 时编译成数组，
+  否则编译成对象。`$a[] = $v` 编译成 `$a.push($v)`。
+- **替代语法（新增）**：`if (...) : ... elseif (...) : ... else: ... endif;`、
+  `while (...): ... endwhile;`、`for (...): ... endfor;`、`switch (...): ... endswitch;`。
+- **字符串插值（新增）**：双引号里的 `"$name"`、`"$a[k]"`、`"$a['k']"`、`"{$a['k']}"`、
+  `"$o->p"` 编译成连接表达式；单引号不插值，`\$` 保持字面量。
+- **`.` 与 `.=`（新增）**：PHP 的字符串连接编译成 `+`/`+=`。为避免误伤 JS 成员访问，
+  只有两侧有空白、或右侧以 `$`/引号/`(`/数字开头时才改写，`$a.length`、`1.5`、`...`
+  不受影响。
+- **时区（重写）**：`date_default_timezone_set()` 以前只是记个字符串，`date()` 一直用
+  宿主进程的本地时间——CI 的 Windows runner 是 UTC，于是 6 条日期用例在 Actions 上
+  挂了。现在自带一张约 60 区的时区表（含美/欧/澳/新/以色列的夏令时规则），
+  `date`/`gmdate`/`mktime`/`strtotime`/`getdate`/`idate` 全部按默认时区计算，默认取
+  `date.timezone` ini 或 `UTC`，与机器 TZ 无关；表外标识符返回 `false`。
+  `date()` 同时补齐 `S z W o Z I u v` 等格式符，并修掉 `F`（月份全名）早先误输出
+  字面量 `F` 的重复 case。
+- **正则字面量保护**：JS 的 `/['"]/` 里带引号，编译器不再把它当字符串开头。
+- **新测试**：`tests/cases/php-syntax.jhp`（数组/foreach/替代语法/插值，55 条断言）、
+  `tests/cases/time.jhp`（时区与夏令时，含美/欧/澳切换时刻），都登记进 ctest；
+  符合性语料把时区钉在 `Asia/Shanghai`（本机镜像把 `Etc/UTC` 复制成了上海时区，
+  直接问 PHP 要「UTC」会得到 +08:00），CI 与本地因此结论一致。
+- **CMake**：非 Windows 只用系统 httpd 头，半拉子的 `third_party/apache` 残留不再
+  劫持配置。
 
 ## 0.9.17
 

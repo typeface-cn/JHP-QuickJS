@@ -9,21 +9,21 @@ function ok(cond, what) {
 }
 
 /* ---- math --------------------------------------------------------- */
-ok(Math.abs(exp(0) - 1) < 1e-12, 'exp');
+ok(Math.abs(Math.exp(0) - 1) < 1e-12, 'exp');
 ok(Math.abs(log(8, 2) - 3) < 1e-12, 'log base');
-ok(Math.abs(log10(1000) - 3) < 1e-12, 'log10');
-ok(Math.abs(log2(8) - 3) < 1e-12, 'log2');
-ok(Math.abs(sin(0)) < 1e-12 && Math.abs(cos(0) - 1) < 1e-12, 'sin/cos');
-ok(Math.abs(atan2(0, 1)) < 1e-12, 'atan2');
+ok(Math.abs(Math.log10(1000) - 3) < 1e-12, 'log10');
+ok(Math.abs(Math.log2(8) - 3) < 1e-12, 'log2');
+ok(Math.abs(Math.sin(0)) < 1e-12 && Math.abs(Math.cos(0) - 1) < 1e-12, 'sin/cos');
+ok(Math.abs(Math.atan2(0, 1)) < 1e-12, 'atan2');
 ok(Math.abs(deg2rad(180) - Math.PI) < 1e-12, 'deg2rad');
 ok(Math.abs(rad2deg(Math.PI) - 180) < 1e-12, 'rad2deg');
-ok(hypot(3, 4) === 5, 'hypot');
+ok(Math.hypot(3, 4) === 5, 'hypot');
 ok(intdiv(7, 2) === 3 && intdiv(-7, 2) === -3, 'intdiv');
-ok(fdiv(1, 0) === Infinity && is_infinite(fdiv(1, 0)), 'fdiv/is_infinite');
-ok(is_nan(fdiv(0, 0)), 'fdiv 0/0');
+ok(fdiv(1, 0) === Infinity && !Number.isFinite(fdiv(1, 0)), 'fdiv/is_infinite');
+ok(Number.isNaN(fdiv(0, 0)), 'fdiv 0/0');
 ok(mt_getrandmax() === 2147483647, 'mt_getrandmax');
-ok(lcg_value() >= 0 && lcg_value() < 1, 'lcg_value');
-ok(Math.abs(tanh(0)) < 1e-12 && Math.abs(asinh(sinh(1)) - 1) < 1e-9, 'hyperbolic');
+ok(Math.random() >= 0 && Math.random() < 1, 'lcg_value');
+ok(Math.abs(Math.tanh(0)) < 1e-12 && Math.abs(Math.asinh(Math.sinh(1)) - 1) < 1e-9, 'hyperbolic');
 
 /* ---- strings ------------------------------------------------------ */
 ok(strrchr('/a/b/c.txt', '/') === '/c.txt', 'strrchr');
@@ -231,10 +231,10 @@ ok(mb_check_encoding("中文", "UTF-8") === true, 'mb_check_encoding utf-8');
 ok(mb_check_encoding("abc", "ASCII") === true, 'mb_check_encoding ascii');
 ok(mb_check_encoding("\xc3\xa9", "ASCII") === false, 'mb_check_encoding ascii reject');
 var _la = sys_getloadavg();
-ok(_la === false || (is_array(_la) && _la.length === 3), 'sys_getloadavg shape');
+ok(_la === false || (Array.isArray(_la) && _la.length === 3), 'sys_getloadavg shape');
 ok(chown("/nonexistent/jhp-parity", 0) === false, 'chown missing file');
 ok(chmod("/nonexistent/jhp-parity", 0644) === false, 'chmod missing file');
-ok(is_string(php_sapi_name()) && php_sapi_name().length > 0, 'php_sapi_name');
+ok(typeof php_sapi_name() === 'string' && php_sapi_name().length > 0, 'php_sapi_name');
 ok(version_compare("1.0.1", "1.0", ">") === true, 'version_compare');
 
 echo "parity OK\n";

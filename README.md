@@ -21,9 +21,13 @@ js?>
 - **薄前端 + 共享运行时**：所有 exe 只 `import` 一个 `jhp8ts.dll`，运行时只有一份，
   和 `php.exe` + `php7.dll` 的结构一致。
 - **PHP 风格标准库**：字符串、数组、JSON、正则、文件、日期、HTTP、session、hash、数学/进制、
-  常量（`define`/`defined`/`constant`）等 240+ 个函数在 `src/js/jhp_prelude.js` 里用 JS 实现，
+  常量（`define`/`defined`/`constant`）等 400+ 个函数在 `src/js/jhp_prelude.js` 里用 JS 实现，
   命名与语义对齐 PHP 手册（含 `serialize`/`unserialize`、`is_uploaded_file`/`move_uploaded_file`、
-  `hash`/`hash_hmac` 的 md5/sha1/sha256）。
+  `hash`/`hash_hmac` 的 md5/sha1/sha256/sha512、`crypt` 的 md5/sha256/sha512-crypt）。
+- **PHP 语言层**：`$var`、关联数组字面量、`foreach`（两种写法）、`: ... end*;` 替代语法、
+  双引号插值、`.` 与 `.=` 连接、`$a[] =` 追加，都按 PHP 语义编译，模板不用改写成 JS。
+- **时区**：自带约 60 个常用时区（含美/欧/澳/新夏令时规则），Windows 无 tzdata 也能正确
+  `date()`/`mktime()`/`strtotime()`；默认时区取 `date.timezone` ini，否则 UTC。
 - **扩展机制**：`ext\jhp_apcu.dll`（共享内存缓存）、`ext\jhp_mbstring.dll`（UTF-8 字符串）、
   `ext\jhp_demo.dll`（示例）。一个 DLL 导出一个 `jhp_module_entry()` 即可，和 PHP 的 `get_module()` 同构。
 - **模板编译缓存**：按 `path + mtime` 缓存编译结果，并记录每个被内联 include 的 mtime，
@@ -205,6 +209,31 @@ FrankenJHP 用法：`go build -tags jhp_embed`，把 `libjhp.dll` 与 `jhp8ts.dl
 代码块里可以直接写 PHP 风格的 `echo expr;`、`print expr;`、`exit;`、`die;`，
 编译器会补成函数调用；也可以直接用 `echo(...)`、`exit(1)`。
 
+PHP 的语言层也照原样写，不需要翻译成 JS：
+
+```jhp
+<?js
+$rows = ["a" => 1, "b" => 2];          // 关联数组字面量
+foreach ($rows as $k => $v):
+    echo "$k = {$rows[$k]}\n";        // 双引号插值
+endforeach;
+
+$sum = 0;                               // 变量先赋值：JS 里读未定义变量会报错
+foreach ([1, 2, 3] as $v) { $sum = ($sum ?: 0) + $v; }
+$list = [];
+$list[] = "appended";                  // 追加
+$title = "第 " . count($list) . " 条";  // 点号拼接
+if ($sum > 3): echo "big"; elseif ($sum === 3): echo "three"; else: echo "small"; endif;
+js?>
+```
+
+`echo (expr), "x";` 这种「括号首参 + 逗号」的写法与 `echo expr, "x";` 等价，
+只有 `echo(...)` 后面不再跟逗号时才当作普通函数调用。
+
+`foreach`/`if`/`while`/`for`/`switch` 的 `: ... end*;` 形式可以跨多个 `<?js ... js?>`
+分块（整份模板编译成一个函数体，括号天然配平）；`$a[] = $v` 编译成 `push`，
+`$a . $b` 编译成 `+`，双引号里的 `$var`/`{$expr}` 编译成连接表达式。
+
 字面量路径的 `include`/`require`（含 `_once`）在**编译期**内联，因此被包含文件与主文件共享作用域；
 动态路径走运行时 `__jhp.include`。
 
@@ -256,8 +285,10 @@ JHP_EXT_ENTRY(my_module)
 `session_*`、`header()`、`preg_*`、`json_*`、`md5/sha1/hash_hmac`、`date/strtotime` 等）。
 
 `docs/PHP-COVERAGE.md` 是"PHP 手册里模板会用的函数，JHP 有没有对应物"的覆盖矩阵：
-按手册 25 个类目对位 **428/428（100%）**，逐个函数写了落地方式。矩阵不是手抄的，
-`python3 tools/php_coverage.py` 现算（`--missing` 列缺口，`--strict` 可当 CI 门槛）。
+按手册 25 个类目对位 **428/428（100%）**。其中 47 个（`abs`/`sin`/`pi`/`is_nan`/`str_replace`/`is_array` 这类）
+**JHP 不提供同名别名**，按 JS 的写法直接用内建，映射表在 `tools/js-native-map.txt`；
+其余逐个写了落地方式。矩阵不是手抄的，`python3 tools/php_coverage.py` 现算
+（`--missing` 列缺口，`--strict` 可当 CI 门槛）。
 
 ## 目录结构
 

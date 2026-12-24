@@ -1,0 +1,72 @@
+<?js
+/*
+ * time.jhp - the date/time surface: the default timezone is honoured by
+ * date()/mktime()/strtotime()/getdate(), and the compact zone table applies
+ * the real daylight-saving rules, so the same instant formats the same way on
+ * Linux and on Windows (which has no tz database).
+ *
+ * Every expected value below was produced by PHP 8.1 with the same zone, and
+ * the assertions hold for the official DST rules.
+ */
+function ok(cond, what) {
+    if (!cond) throw new Error('time: ' + what);
+}
+
+/* ---- a zone without DST ------------------------------------------- */
+date_default_timezone_set("Asia/Shanghai");
+ok(date_default_timezone_get() === "Asia/Shanghai", 'default zone get');
+ok(date("Y-m-d H:i:s T P I Z", 1700000000) === "2023-11-15 06:13:20 CST +08:00 0 28800",
+   'shanghai format');
+ok(date("c", 1700000000) === "2023-11-15T06:13:20+08:00", 'ISO 8601 with offset');
+ok(date("D, d M Y H:i:s O", 1700000000) === "Wed, 15 Nov 2023 06:13:20 +0800", 'RFC 2822');
+ok(idate("H", 1700000000) === 6, 'idate hour');
+ok(date("z", 1700000000) === "318", 'day of year');
+ok(date("W o", 1704067200) === "01 2024", 'ISO week/year');
+ok(date("\\Y=Y l jS F", 1700000000) === "Y=2023 Wednesday 15th November", 'escaped and long names');
+
+/* gm* functions ignore the default zone */
+ok(gmdate("Y-m-d H:i:s", 1700000000) === "2023-11-14 22:13:20", 'gmdate');
+ok(gmmktime(0, 0, 0, 1, 1, 2024) === 1704067200, 'gmmktime');
+
+/* ---- US daylight saving ------------------------------------------- */
+date_default_timezone_set("America/New_York");
+ok(date("Y-m-d H:i:s T P I Z", 1705320000) === "2024-01-15 07:00:00 EST -05:00 0 -18000",
+   'new york winter');
+ok(date("Y-m-d H:i:s T P I Z", 1721044800) === "2024-07-15 08:00:00 EDT -04:00 1 -14400",
+   'new york summer');
+/* 2024: DST starts 10 March 02:00 local (07:00 UTC), ends 3 November 02:00 (06:00 UTC) */
+ok(date("Y-m-d H:i:s T", 1710053999) === "2024-03-10 01:59:59 EST", 'just before spring forward');
+ok(date("Y-m-d H:i:s T", 1710054000) === "2024-03-10 03:00:00 EDT", 'just after spring forward');
+ok(date("Y-m-d H:i:s T", 1730613599) === "2024-11-03 01:59:59 EDT", 'just before fall back');
+ok(date("Y-m-d H:i:s T", 1730613600) === "2024-11-03 01:00:00 EST", 'just after fall back');
+
+/* mktime/strtotime read the wall clock in the default zone */
+ok(mktime(12, 0, 0, 7, 1, 2024) === 1719849600, 'mktime in DST');
+ok(mktime(12, 0, 0, 1, 15, 2024) === 1705338000, 'mktime in standard time');
+ok(strtotime("2024-03-10 12:00:00") === 1710086400, 'strtotime in DST');
+ok(strtotime("2024-11-03 12:00:00") === 1730653200, 'strtotime in standard time');
+$g = getdate(1710054000);
+ok($g["hours"] === 3 && $g["minutes"] === 0 && $g["mday"] === 10 && $g["mon"] === 3,
+   'getdate follows the default zone');
+ok($g["weekday"] === "Sunday" && $g["month"] === "March", 'getdate names');
+
+/* ---- EU daylight saving ------------------------------------------- */
+date_default_timezone_set("Europe/London");
+ok(date("Y-m-d H:i:s T P", 1711846799) === "2024-03-31 00:59:59 GMT +00:00", 'before EU switch');
+ok(date("Y-m-d H:i:s T P", 1711846800) === "2024-03-31 02:00:00 BST +01:00", 'after EU switch');
+ok(date("Y-m-d H:i:s T P", 1729990799) === "2024-10-27 01:59:59 BST +01:00", 'before EU fall back');
+ok(date("Y-m-d H:i:s T P", 1729990800) === "2024-10-27 01:00:00 GMT +00:00", 'after EU fall back');
+
+/* ---- southern hemisphere ------------------------------------------ */
+date_default_timezone_set("Australia/Sydney");
+ok(date("Y-m-d H:i:s T P", 1705320000) === "2024-01-15 23:00:00 AEDT +11:00", 'sydney summer');
+ok(date("Y-m-d H:i:s T P", 1721044800) === "2024-07-15 22:00:00 AEST +10:00", 'sydney winter');
+
+/* ---- validation --------------------------------------------------- */
+ok(date_default_timezone_set("Asia/Shanghai") === true, 'known zone accepted');
+ok(date_default_timezone_set("Not/AZone") === false, 'unknown zone rejected');
+ok(date_default_timezone_get() === "Asia/Shanghai", 'rejected zone keeps the old one');
+ok(checkdate(2, 29, 2024) === true && checkdate(2, 29, 2023) === false, 'checkdate');
+ok(checkdate(4, 31, 2024) === false, 'checkdate day range');
+
+echo "TIME OK\n";

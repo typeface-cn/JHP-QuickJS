@@ -1,0 +1,57 @@
+# PHP 名字 → JS 内建写法
+#
+# JHP 只给「JS 里没有对应能力」或「语义不一样」的东西另起实现；语义完全一致的
+# 一行别名不提供，直接用 JavaScript 自带的写。这个文件是给 tools/php_coverage.py
+# 与 docs/PHP-COVERAGE.md 用的对账单：左列是 PHP 手册里的函数，右列是模板里
+# 应该改写成什么。
+#
+# 格式： <php 名> = <JS 表达式>
+# 说明：这些名字在 JHP 的全局里**不存在**，调用会得到 undefined。
+
+abs        = Math.abs
+ceil       = Math.ceil
+floor      = Math.floor
+sqrt       = Math.sqrt
+pow        = Math.pow
+exp        = Math.exp
+log10      = Math.log10
+log2       = Math.log2
+log1p      = Math.log1p
+expm1      = Math.expm1
+sin        = Math.sin
+cos        = Math.cos
+tan        = Math.tan
+asin       = Math.asin
+acos       = Math.acos
+atan       = Math.atan
+atan2      = Math.atan2
+sinh       = Math.sinh
+cosh       = Math.cosh
+tanh       = Math.tanh
+asinh      = Math.asinh
+acosh      = Math.acosh
+atanh      = Math.atanh
+fmod       = % 运算符（JS 的 % 就是 fmod 语义）
+hypot      = Math.hypot
+is_nan     = Number.isNaN
+is_finite  = Number.isFinite
+is_infinite = !Number.isFinite(x)（Infinity / -Infinity）
+pi         = Math.PI
+lcg_value  = Math.random
+str_replace = s.replaceAll(a, b)（数组形式改用正则 / 逐个 replaceAll）
+str_repeat  = s.repeat(n)
+str_contains = s.includes(n)
+str_starts_with = s.startsWith(n)
+str_ends_with = s.endsWith(n)
+array_push = a.push(...)（返回新长度，与 PHP 同）
+array_pop = a.pop()（空数组给 undefined，PHP 给 null）
+array_shift = a.shift()（同上）
+array_unshift = a.unshift(...)（返回新长度）
+is_array = Array.isArray(v)
+is_string = typeof v === 'string'
+is_bool = typeof v === 'boolean'
+is_int = Number.isInteger(v)（is_integer / is_long 同）
+is_float = typeof v === 'number' && !Number.isInteger(v)（is_double 同）
+is_null = v == null（同时覆盖 undefined）
+rawurlencode = encodeURIComponent(s)（保留字符集与 PHP 一致：A-Za-z0-9-_.~）
+rawurldecode = decodeURIComponent(s)

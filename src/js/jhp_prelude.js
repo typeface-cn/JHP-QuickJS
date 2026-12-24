@@ -78,12 +78,6 @@
     /* ------------------------------------------------------------------ */
     /* types                                                              */
     /* ------------------------------------------------------------------ */
-    function is_array(v) { return Array.isArray(v); }
-    function is_string(v) { return typeof v === 'string'; }
-    function is_int(v) { return typeof v === 'number' && Math.floor(v) === v && isFinite(v); }
-    function is_float(v) { return typeof v === 'number' && !is_int(v); }
-    function is_bool(v) { return typeof v === 'boolean'; }
-    function is_null(v) { return v === null || v === undefined; }
     function is_object(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
     function is_function(v) { return typeof v === 'function'; }
     function is_callable(v) {
@@ -203,23 +197,10 @@
         if (i < 0) return false;
         return before ? s.substring(0, i) : s.substring(i);
     }
-    function str_replace(search, replace, subject) {
-        if (Array.isArray(search)) {
-            for (var i = 0; i < search.length; i++)
-                subject = str_replace(search[i], Array.isArray(replace) ? replace[i] : replace, subject);
-            return subject;
-        }
-        return String(subject).split(String(search)).join(String(replace));
-    }
     function str_ireplace(search, replace, subject) {
         var s = String(subject);
         var re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
         return s.replace(re, String(replace));
-    }
-    function str_repeat(s, n) {
-        var r = '';
-        for (var i = 0; i < n; i++) r += s;
-        return r;
     }
     function str_pad(s, len, pad, type) {
         s = String(s); pad = pad === undefined ? ' ' : String(pad);
@@ -288,12 +269,6 @@
         if (arr === undefined) { arr = glue; glue = ''; }
         if (!Array.isArray(arr)) arr = Object.keys(arr || {}).map(function (k) { return arr[k]; });
         return arr.join(String(glue));
-    }
-    function str_contains(hay, needle) { return String(hay).indexOf(String(needle)) >= 0; }
-    function str_starts_with(hay, needle) { return String(hay).lastIndexOf(String(needle), 0) === 0; }
-    function str_ends_with(hay, needle) {
-        var h = String(hay), n = String(needle);
-        return h.length >= n.length && h.lastIndexOf(n) === h.length - n.length;
     }
     function strrev(s) { return String(s).split('').reverse().join(''); }
     function str_split(s, n) {
@@ -427,7 +402,7 @@
                     width = Number(width);
                     if (out.length < width) {
                         var padChar = flags.indexOf('0') >= 0 ? '0' : ' ';
-                        var pad = str_repeat(padChar, width - out.length);
+                        var pad = String(padChar).repeat(width - out.length);
                         out = flags.indexOf('-') >= 0 ? out + pad : pad + out;
                     }
                 }
@@ -569,17 +544,6 @@
         }
         return r;
     }
-    function array_push(arr) {
-        for (var i = 1; i < arguments.length; i++) arr.push(arguments[i]);
-        return arr.length;
-    }
-    function array_pop(arr) { return arr.length ? arr.pop() : null; }
-    function array_shift(arr) { return arr.length ? arr.shift() : null; }
-    function array_unshift(arr) {
-        var args = Array.prototype.slice.call(arguments, 1);
-        arr.unshift.apply(arr, args);
-        return arr.length;
-    }
     function in_array(needle, hay, strict) {
         for (var i = 0; i < (hay || []).length; i++) {
             if (strict ? hay[i] === needle : hay[i] == needle) return true;
@@ -708,8 +672,8 @@
     }
     function _json_emit(v, flags, depth) {
         var pretty = (flags & 128) !== 0;
-        var pad = pretty ? str_repeat('    ', depth + 1) : '';
-        var tail = pretty ? '\n' + str_repeat('    ', depth) : '';
+        var pad = pretty ? '    '.repeat(depth + 1) : '';
+        var tail = pretty ? '\n' + '    '.repeat(depth) : '';
         if (v === null || v === undefined) return 'null';
         if (typeof v === 'boolean') return v ? 'true' : 'false';
         if (typeof v === 'number') return isFinite(v) ? String(v) : '0';
@@ -844,12 +808,9 @@
             .replace(/!/g, '%21').replace(/'/g, '%27').replace(/\(/g, '%28')
             .replace(/\)/g, '%29').replace(/\*/g, '%2A').replace(/%20/g, '+');
     }
-    function rawurlencode(s) { return encodeURIComponent(String(s)); }
     function urldecode(s) {
         return decodeURIComponent(String(s).replace(/\+/g, ' '));
     }
-    function rawurldecode(s) { return decodeURIComponent(String(s)); }
-
     function http_build_query(obj, prefix) {
         var parts = [];
         var enc = function (k) { return encodeURIComponent(k).replace(/%20/g, '+'); };
@@ -1052,105 +1013,310 @@
     var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
         'August', 'September', 'October', 'November', 'December'];
-    function date(fmt, ts) { return fmtDate(fmt, ts, false); }
-    function gmdate(fmt, ts) { return fmtDate(fmt, ts, true); }
+    var MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep',
+        'Oct', 'Nov', 'Dec'];
+
+    /* ---- timezone support ------------------------------------------------
+       PHP resolves zone identifiers against the system tz database, which does
+       not exist on Windows.  JHP therefore carries a compact table: standard
+       offset, abbreviation, and - for the zones that still observe it - the
+       daylight saving rule.  An identifier outside the table is rejected by
+       date_default_timezone_set(), just like PHP rejects an unknown one. */
+    var TZ_DB = {
+        'UTC': { std: 0, abbr: 'UTC' },
+        'Etc/UTC': { std: 0, abbr: 'UTC' },
+        'Etc/GMT': { std: 0, abbr: 'GMT' },
+        'GMT': { std: 0, abbr: 'GMT' },
+        'Europe/London': { std: 0, abbr: 'GMT', dst: 'eu', dstAbbr: 'BST' },
+        'Europe/Dublin': { std: 0, abbr: 'GMT', dst: 'eu', dstAbbr: 'IST' },
+        'Europe/Lisbon': { std: 0, abbr: 'WET', dst: 'eu', dstAbbr: 'WEST' },
+        'Europe/Paris': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Berlin': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Madrid': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Rome': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Amsterdam': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Brussels': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Vienna': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Warsaw': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Stockholm': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Zurich': { std: 60, abbr: 'CET', dst: 'eu', dstAbbr: 'CEST' },
+        'Europe/Athens': { std: 120, abbr: 'EET', dst: 'eu', dstAbbr: 'EEST' },
+        'Europe/Helsinki': { std: 120, abbr: 'EET', dst: 'eu', dstAbbr: 'EEST' },
+        'Europe/Kiev': { std: 120, abbr: 'EET', dst: 'eu', dstAbbr: 'EEST' },
+        'Europe/Istanbul': { std: 180, abbr: 'TRT' },
+        'Europe/Moscow': { std: 180, abbr: 'MSK' },
+        'Africa/Cairo': { std: 120, abbr: 'EET' },
+        'Africa/Johannesburg': { std: 120, abbr: 'SAST' },
+        'Africa/Lagos': { std: 60, abbr: 'WAT' },
+        'Africa/Nairobi': { std: 180, abbr: 'EAT' },
+        'Asia/Jerusalem': { std: 120, abbr: 'IST', dst: 'il', dstAbbr: 'IDT' },
+        'Asia/Dubai': { std: 240, abbr: 'GST' },
+        'Asia/Karachi': { std: 300, abbr: 'PKT' },
+        'Asia/Kolkata': { std: 330, abbr: 'IST' },
+        'Asia/Calcutta': { std: 330, abbr: 'IST' },
+        'Asia/Dhaka': { std: 360, abbr: 'BST' },
+        'Asia/Bangkok': { std: 420, abbr: 'ICT' },
+        'Asia/Jakarta': { std: 420, abbr: 'WIB' },
+        'Asia/Singapore': { std: 480, abbr: 'SGT' },
+        'Asia/Kuala_Lumpur': { std: 480, abbr: 'MYT' },
+        'Asia/Shanghai': { std: 480, abbr: 'CST' },
+        'Asia/Chongqing': { std: 480, abbr: 'CST' },
+        'Asia/Harbin': { std: 480, abbr: 'CST' },
+        'Asia/Hong_Kong': { std: 480, abbr: 'HKT' },
+        'Asia/Macau': { std: 480, abbr: 'CST' },
+        'Asia/Taipei': { std: 480, abbr: 'CST' },
+        'PRC': { std: 480, abbr: 'CST' },
+        'Asia/Tokyo': { std: 540, abbr: 'JST' },
+        'Asia/Seoul': { std: 540, abbr: 'KST' },
+        'Australia/Perth': { std: 480, abbr: 'AWST' },
+        'Australia/Adelaide': { std: 570, abbr: 'ACST', dst: 'au', dstAbbr: 'ACDT' },
+        'Australia/Brisbane': { std: 600, abbr: 'AEST' },
+        'Australia/Sydney': { std: 600, abbr: 'AEST', dst: 'au', dstAbbr: 'AEDT' },
+        'Australia/Melbourne': { std: 600, abbr: 'AEST', dst: 'au', dstAbbr: 'AEDT' },
+        'Pacific/Auckland': { std: 720, abbr: 'NZST', dst: 'nz', dstAbbr: 'NZDT' },
+        'America/Sao_Paulo': { std: -180, abbr: 'BRT' },
+        'America/Argentina/Buenos_Aires': { std: -180, abbr: 'ART' },
+        'America/New_York': { std: -300, abbr: 'EST', dst: 'us', dstAbbr: 'EDT' },
+        'America/Toronto': { std: -300, abbr: 'EST', dst: 'us', dstAbbr: 'EDT' },
+        'America/Chicago': { std: -360, abbr: 'CST', dst: 'us', dstAbbr: 'CDT' },
+        'America/Mexico_City': { std: -360, abbr: 'CST', dst: 'us', dstAbbr: 'CDT' },
+        'America/Denver': { std: -420, abbr: 'MST', dst: 'us', dstAbbr: 'MDT' },
+        'America/Phoenix': { std: -420, abbr: 'MST' },
+        'America/Los_Angeles': { std: -480, abbr: 'PST', dst: 'us', dstAbbr: 'PDT' },
+        'America/Vancouver': { std: -480, abbr: 'PST', dst: 'us', dstAbbr: 'PDT' },
+        'America/Anchorage': { std: -540, abbr: 'AKST', dst: 'us', dstAbbr: 'AKDT' },
+        'Pacific/Honolulu': { std: -600, abbr: 'HST' }
+    };
+    var TZ_NAMES = {};
+    for (var _tz in TZ_DB) TZ_NAMES[String(_tz).toLowerCase()] = _tz;
+
+    function _tzLookup(name) {
+        var key = String(name).trim();
+        var canon = TZ_NAMES[key.toLowerCase()];
+        if (!canon && /^[+-]\d{2}:?\d{2}$/.test(key)) {
+            /* "+08:00" style offsets are accepted by PHP as well */
+            var sign = key.charAt(0) === '-' ? -1 : 1;
+            var body = key.substring(1).replace(':', '');
+            var mins = Number(body.substring(0, 2)) * 60 + Number(body.substring(2, 4));
+            return { std: sign * mins, abbr: key };
+        }
+        return canon ? TZ_DB[canon] : null;
+    }
+    function _tzDefault() {
+        var want = G.__jhp_timezone;
+        if (want) { var z = _tzLookup(want); if (z) return { name: want, zone: z }; }
+        var ini = ini_get('date.timezone');
+        if (ini !== false && ini) { var z2 = _tzLookup(ini); if (z2) return { name: ini, zone: z2 }; }
+        return { name: 'UTC', zone: TZ_DB['UTC'] };
+    }
+
+    function _dim(year, mon) { return new Date(Date.UTC(year, mon, 0)).getUTCDate(); }
+    function _nthWeekday(year, mon, weekday, n) {
+        var first = new Date(Date.UTC(year, mon - 1, 1)).getUTCDay();
+        var day = 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
+        var dim = _dim(year, mon);
+        while (day > dim) day -= 7;
+        return day;
+    }
+    function _lastWeekday(year, mon, weekday) {
+        var dim = _dim(year, mon);
+        var last = new Date(Date.UTC(year, mon - 1, dim)).getUTCDay();
+        return dim - ((last - weekday + 7) % 7);
+    }
+    /* seconds east of UTC for zone [z] at unix time [ts] */
+    function _zoneOffsetAt(z, ts) {
+        var std = z.std * 60;
+        if (!z.dst) return std;
+        var day = z.std + 60;              /* daylight offset, in minutes */
+        var year = new Date(ts * 1000).getUTCFullYear();
+        var start, end;
+        if (z.dst === 'us') {
+            start = Date.UTC(year, 2, _nthWeekday(year, 3, 0, 2), 2) / 1000 - std;
+            end = Date.UTC(year, 10, _nthWeekday(year, 11, 0, 1), 2) / 1000 - day * 60;
+            return (ts >= start && ts < end) ? day * 60 : std;
+        }
+        if (z.dst === 'eu') {
+            start = Date.UTC(year, 2, _lastWeekday(year, 3, 0), 1) / 1000;
+            end = Date.UTC(year, 9, _lastWeekday(year, 10, 0), 1) / 1000;
+            return (ts >= start && ts < end) ? day * 60 : std;
+        }
+        if (z.dst === 'au') {
+            start = Date.UTC(year, 9, _nthWeekday(year, 10, 0, 1), 2) / 1000 - std;
+            end = Date.UTC(year, 3, _nthWeekday(year, 4, 0, 1), 3) / 1000 - day * 60;
+            return (ts >= start || ts < end) ? day * 60 : std;
+        }
+        if (z.dst === 'nz') {
+            start = Date.UTC(year, 8, _lastWeekday(year, 9, 0), 2) / 1000 - std;
+            end = Date.UTC(year, 3, _nthWeekday(year, 4, 0, 1), 3) / 1000 - day * 60;
+            return (ts >= start || ts < end) ? day * 60 : std;
+        }
+        if (z.dst === 'il') {
+            start = Date.UTC(year, 2, _lastWeekday(year, 3, 5), 2) / 1000 - std;
+            end = Date.UTC(year, 9, _lastWeekday(year, 10, 0), 2) / 1000 - day * 60;
+            return (ts >= start && ts < end) ? day * 60 : std;
+        }
+        return std;
+    }
+    /* wall-clock fields for [ts] in zone [z]; [utc] forces UTC semantics */
+    function _dateParts(ts, utc) {
+        var d;
+        if (utc) d = { name: 'UTC', zone: TZ_DB['UTC'] };
+        else d = _tzDefault();
+        var off = utc ? 0 : _zoneOffsetAt(d.zone, ts);
+        var local = new Date((ts + off) * 1000);
+        var Y = local.getUTCFullYear(), m = local.getUTCMonth() + 1, day = local.getUTCDate();
+        return {
+            Y: Y, m: m, d: day,
+            H: local.getUTCHours(), i: local.getUTCMinutes(), s: local.getUTCSeconds(),
+            w: local.getUTCDay(),
+            yday: Math.floor((Date.UTC(Y, m - 1, day) - Date.UTC(Y, 0, 1)) / 86400000),
+            off: off,
+            isDst: (off !== (utc ? 0 : d.zone.std * 60)) ? 1 : 0,
+            abbr: utc ? 'UTC' : (off === d.zone.std * 60 ? d.zone.abbr : (d.zone.dstAbbr || d.zone.abbr)),
+            name: utc ? 'UTC' : d.name
+        };
+    }
+    /* the instant whose wall clock reads [y-m-d h:i:s] in the default zone */
+    function _wallToTs(y, mo, d, h, mi, s) {
+        var wall = Date.UTC(y, mo - 1, d, h, mi, s) / 1000;
+        var zone = _tzDefault().zone;
+        var off = _zoneOffsetAt(zone, wall);
+        var ts = wall - off;
+        var off2 = _zoneOffsetAt(zone, ts);
+        if (off2 !== off) ts = wall - off2;
+        return ts;
+    }
     function fmtDate(fmt, ts, utc) {
-        var d = ts === undefined ? new Date() : new Date(ts * 1000);
-        var Y = utc ? d.getUTCFullYear() : d.getFullYear();
-        var m = (utc ? d.getUTCMonth() : d.getMonth()) + 1;
-        var day = utc ? d.getUTCDate() : d.getDate();
-        var H = utc ? d.getUTCHours() : d.getHours();
-        var i = utc ? d.getUTCMinutes() : d.getMinutes();
-        var s = utc ? d.getUTCSeconds() : d.getSeconds();
-        var w = utc ? d.getUTCDay() : d.getDay();
+        var stamp = ts === undefined ? Math.floor(Date.now() / 1000) : Math.floor(Number(ts));
+        var p = _dateParts(stamp, utc);
+        var Y = p.Y, m = p.m, day = p.d, H = p.H, i = p.i, s = p.s, w = p.w;
         var r = '';
         for (var k = 0; k < fmt.length; k++) {
             var c = fmt[k];
             switch (c) {
+            case 'd': r += pad2(day); break;
+            case 'D': r += DAYS[w].substring(0, 3); break;
+            case 'j': r += day; break;
+            case 'l': r += DAYS[w]; break;
+            case 'N': r += (w === 0 ? 7 : w); break;
+            case 'S': r += (day === 1 || day === 21 || day === 31) ? 'st'
+                        : (day === 2 || day === 22) ? 'nd'
+                        : (day === 3 || day === 23) ? 'rd' : 'th'; break;
+            case 'w': r += w; break;
+            case 'z': r += p.yday; break;
+            case 'W': r += pad2(_isoWeek(Y, m, day)); break;
+            case 'F': r += MONTHS[m - 1]; break;
+            case 'm': r += pad2(m); break;
+            case 'M': r += MONTHS_SHORT[m - 1]; break;
+            case 'n': r += m; break;
+            case 't': r += _dim(Y, m); break;
+            case 'L': r += ((Y % 4 === 0 && Y % 100 !== 0) || Y % 400 === 0) ? '1' : '0'; break;
+            case 'o': r += _isoYear(Y, m, day); break;
             case 'Y': r += Y; break;
             case 'y': r += pad2(Y % 100); break;
-            case 'm': r += pad2(m); break;
-            case 'n': r += m; break;
-            case 'd': r += pad2(day); break;
-            case 'j': r += day; break;
-            case 'H': r += pad2(H); break;
+            case 'a': r += H < 12 ? 'am' : 'pm'; break;
+            case 'A': r += H < 12 ? 'AM' : 'PM'; break;
+            case 'g': r += (H % 12 === 0 ? 12 : H % 12); break;
             case 'G': r += H; break;
             case 'h': r += pad2(H % 12 === 0 ? 12 : H % 12); break;
-            case 'g': r += (H % 12 === 0 ? 12 : H % 12); break;
+            case 'H': r += pad2(H); break;
             case 'i': r += pad2(i); break;
             case 's': r += pad2(s); break;
-            case 'A': r += H < 12 ? 'AM' : 'PM'; break;
-            case 'a': r += H < 12 ? 'am' : 'pm'; break;
-            case 'F': emit('F'); break;
-            case 'D': r += DAYS[w].substring(0, 3); break;
-            case 'l': r += DAYS[w]; break;
-            case 'w': r += w; break;
-            case 'N': r += (w === 0 ? 7 : w); break;
-            case 'F': r += MONTHS[m - 1]; break;
-            case 'M': r += MONTHS[m - 1].substring(0, 3); break;
-            case 't': r += new Date(Y, m, 0).getDate(); break;
-            case 'L': r += ((Y % 4 === 0 && Y % 100 !== 0) || Y % 400 === 0) ? '1' : '0'; break;
-            case 'U': r += Math.floor(d.getTime() / 1000); break;
-            case 'c': r += date('Y-m-d\\TH:i:sP', ts); break;
-            case 'r': r += date('D, d M Y H:i:s O', ts); break;
-            case 'O': r += tzOffset(d); break;
-            case 'P': r += tzOffset(d, true); break;
-            case 'T': r += 'LOCAL'; break;
-            case 'e': r += 'UTC'; break;
+            case 'u': r += '000000'; break;
+            case 'v': r += '000'; break;
+            case 'e': r += p.name; break;
+            case 'I': r += p.isDst; break;
+            case 'O': r += _offText(p.off, false); break;
+            case 'P': r += _offText(p.off, true); break;
+            case 'T': r += p.abbr; break;
+            case 'Z': r += p.off; break;
+            case 'c': r += fmtDate('Y-m-d\\TH:i:sP', stamp, utc); break;
+            case 'r': r += fmtDate('D, d M Y H:i:s O', stamp, utc); break;
+            case 'U': r += stamp; break;
             case '\\': k++; if (k < fmt.length) r += fmt[k]; break;
             default: r += c;
             }
         }
         return r;
     }
-    function tzOffset(d, colon) {
-        var off = -d.getTimezoneOffset();
+    function _offText(off, colon) {
         var sign = off >= 0 ? '+' : '-';
-        var h = Math.floor(Math.abs(off) / 60), mi = Math.abs(off) % 60;
-        return sign + pad2(h) + (colon ? ':' : '') + pad2(mi);
+        var a = Math.abs(off);
+        return sign + pad2(Math.floor(a / 3600)) + (colon ? ':' : '') + pad2(Math.floor(a % 3600 / 60));
     }
+    /* ISO-8601 week number / week-based year */
+    function _isoWeek(y, m, d) {
+        var target = new Date(Date.UTC(y, m - 1, d));
+        var dayNum = (target.getUTCDay() + 6) % 7;      /* Monday = 0 */
+        target.setUTCDate(target.getUTCDate() - dayNum + 3);   /* Thursday of this week */
+        var firstThu = new Date(Date.UTC(target.getUTCFullYear(), 0, 4));
+        return 1 + Math.round((target - firstThu) / 604800000
+                              - ((firstThu.getUTCDay() + 6) % 7 - 3) / 7);
+    }
+    function _isoYear(y, m, d) {
+        var target = new Date(Date.UTC(y, m - 1, d));
+        var dayNum = (target.getUTCDay() + 6) % 7;
+        target.setUTCDate(target.getUTCDate() - dayNum + 3);
+        return target.getUTCFullYear();
+    }
+    function date(fmt, ts) { return fmtDate(fmt, ts, false); }
+    function gmdate(fmt, ts) { return fmtDate(fmt, ts, true); }
     function mktime(h, mi, s, mon, day, year) {
-        return Math.floor(new Date(year, mon - 1, day, h, mi, s).getTime() / 1000);
+        return Math.floor(_wallToTs(Number(year), Number(mon), Number(day),
+                                    Number(h), Number(mi), Number(s)));
     }
     function strtotime(text, now) {
-        var base = now === undefined ? Math.floor(Date.now() / 1000) : now;
+        var base = now === undefined ? Math.floor(Date.now() / 1000) : Math.floor(Number(now));
         var s = String(text).trim().toLowerCase();
         if (s === 'now' || s === '') return base;
-        if (s[0] === '@') return parseInt(s.substring(1), 10);
-        if (s === 'tomorrow') return base + 86400;
-        if (s === 'yesterday') return base - 86400;
+        if (s.charAt(0) === '@') return parseInt(s.substring(1), 10);
+        if (s === 'tomorrow') return _wallToTs.apply(null, _shiftDay(base, 1));
+        if (s === 'yesterday') return _wallToTs.apply(null, _shiftDay(base, -1));
         var m = s.match(/^([+-]?\d+)\s*(second|minute|hour|day|week|month|year)s?$/);
         if (m) {
             var n = parseInt(m[1], 10);
-            var unit = { second: 1, minute: 60, hour: 3600, day: 86400, week: 604800, month: 2592000, year: 31536000 }[m[2]];
+            var unit = { second: 1, minute: 60, hour: 3600, day: 86400,
+                         week: 604800, month: 2592000, year: 31536000 }[m[2]];
             return base + n * unit;
         }
-        var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ t](\d{2}):(\d{2})(?::(\d{2}))?)?\s*(.*)$/);
+        var iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ t](\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*(.*)$/);
         if (iso) {
-            var dt = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]),
-                Number(iso[4] || 0), Number(iso[5] || 0), Number(iso[6] || 0));
-            /* "2026-01-02 +1 day -2 hours" */
+            var ts = _wallToTs(Number(iso[1]), Number(iso[2]), Number(iso[3]),
+                               Number(iso[4] || 0), Number(iso[5] || 0), Number(iso[6] || 0));
             var rest = (iso[7] || '').trim();
-            if (rest) {
-                var unitMs = { second: 1000, minute: 60000, hour: 3600000,
-                               day: 86400000, week: 604800000 };
-                var rel = /([+-]?\d+)\s*(second|minute|hour|day|week)s?/g, rm;
-                var t2 = dt.getTime();
-                while ((rm = rel.exec(rest)) !== null)
-                    t2 += parseInt(rm[1], 10) * unitMs[rm[2]];
-                return Math.floor(t2 / 1000);
-            }
-            return Math.floor(dt.getTime() / 1000);
+            var unitMs = { second: 1000, minute: 60000, hour: 3600000,
+                           day: 86400000, week: 604800000 };
+            var rel = /([+-]?\d+)\s*(second|minute|hour|day|week)s?/g, rm;
+            var t2 = ts * 1000;
+            while ((rm = rel.exec(rest)) !== null) t2 += parseInt(rm[1], 10) * unitMs[rm[2]];
+            return Math.floor(t2 / 1000);
         }
         var t = Date.parse(text);
         return isNaN(t) ? false : Math.floor(t / 1000);
     }
-    function date_default_timezone_set(tz) { G.__jhp_timezone = String(tz); return true; }
-    function date_default_timezone_get() { return G.__jhp_timezone || 'UTC'; }
+    /* [base] shifted by [days] expressed as wall-clock fields, so "tomorrow"
+       keeps the same local time across a DST change */
+    function _shiftDay(base, days) {
+        var p = _dateParts(base + days * 86400, false);
+        return [p.Y, p.m, p.d, p.H, p.i, p.s];
+    }
+    function date_default_timezone_set(tz) {
+        var name = String(tz);
+        var z = _tzLookup(name);
+        if (!z) return false;
+        var canon = TZ_NAMES[name.trim().toLowerCase()] || name;
+        G.__jhp_timezone = canon;
+        return true;
+    }
+    function date_default_timezone_get() {
+        var d = _tzDefault();
+        return d.name;
+    }
     function sleep(sec) { J.sleep(Number(sec) * 1000); return 0; }
     function usleep(us) { J.sleep(Number(us) / 1000); return null; }
     function checkdate(m, d, y) {
-        return m >= 1 && m <= 12 && d >= 1 && d <= new Date(y, m, 0).getDate();
+        m = Number(m); d = Number(d); y = Number(y);
+        return m >= 1 && m <= 12 && d >= 1 && d <= _dim(y, m);
     }
 
     /* ------------------------------------------------------------------ */
@@ -1712,28 +1878,22 @@
         ob_start: ob_start, ob_get_clean: ob_get_clean, ob_get_contents: ob_get_contents,
         ob_get_level: ob_get_level, ob_end_clean: ob_end_clean, ob_end_flush: ob_end_flush,
         ob_flush: ob_flush, flush: flush_,
-        is_array: is_array, is_string: is_string, is_int: is_int, is_integer: is_int,
-        is_float: is_float, is_double: is_float, is_bool: is_bool, is_null: is_null,
         is_object: is_object, is_function: is_function, is_callable: is_callable,
         is_numeric: is_numeric, is_scalar: is_scalar, isset: isset, empty: empty_,
         gettype: gettype, intval: intval, floatval: floatval, doubleval: floatval,
         strval: strval, boolval: boolval, settype: settype,
         strlen: strlen, substr: substr, strpos: strpos, stripos: stripos, strrpos: strrpos,
-        strstr: strstr, str_replace: str_replace, str_ireplace: str_ireplace,
-        str_repeat: str_repeat, str_pad: str_pad, strtolower: strtolower,
+        strstr: strstr, str_ireplace: str_ireplace, str_pad: str_pad, strtolower: strtolower,
         strtoupper: strtoupper, ucfirst: ucfirst, lcfirst: lcfirst, ucwords: ucwords,
         trim: trim, ltrim: ltrim, rtrim: rtrim, chop: rtrim,
-        explode: explode, implode: implode, join: implode,
-        str_contains: str_contains, str_starts_with: str_starts_with,
-        str_ends_with: str_ends_with, strrev: strrev, str_split: str_split,
+        explode: explode, implode: implode, join: implode, strrev: strrev, str_split: str_split,
         substr_count: substr_count, nl2br: nl2br, htmlspecialchars: htmlspecialchars,
         htmlentities: htmlentities, html_entity_decode: html_entity_decode,
         strip_tags: strip_tags, bin2hex: bin2hex, hex2bin: hex2bin,
         number_format: number_format, wordwrap: wordwrap,
         count: count, sizeof: count, array_keys: array_keys, array_values: array_values,
         array_merge: array_merge, array_map: array_map, array_filter: array_filter,
-        array_reduce: array_reduce, array_slice: array_slice, array_push: array_push,
-        array_pop: array_pop, array_shift: array_shift, array_unshift: array_unshift,
+        array_reduce: array_reduce, array_slice: array_slice,
         in_array: in_array, array_search: array_search, array_sum: array_sum,
         array_unique: array_unique, array_flip: array_flip, array_combine: array_combine,
         array_fill: array_fill, array_fill_keys: array_fill_keys, range: range,
@@ -1743,8 +1903,7 @@
         json_encode: json_encode, json_decode: json_decode,
         preg_match: preg_match, preg_match_all: preg_match_all, preg_replace: preg_replace,
         preg_split: preg_split, preg_quote: preg_quote,
-        urlencode: urlencode, rawurlencode: rawurlencode, urldecode: urldecode,
-        rawurldecode: rawurldecode, http_build_query: http_build_query,
+        urlencode: urlencode, urldecode: urldecode, http_build_query: http_build_query,
         parse_url: parse_url, parse_str: parse_str,
         file_get_contents: file_get_contents, file_put_contents: file_put_contents,
         file_exists: file_exists, is_file: is_file, is_dir: is_dir, filesize: filesize,
@@ -1797,8 +1956,7 @@
         function_exists: function_exists, extension_loaded: extension_loaded,
         get_loaded_extensions: get_loaded_extensions,
         array: array,
-        round: round, floor: floor, ceil: ceil, abs: abs, pow: pow, sqrt: sqrt,
-        fmod: fmod, pi: pi, is_nan: is_nan, is_finite: is_finite,
+        round: round,
         max: max, min: min, rand: rand, mt_rand: mt_rand, mt_srand: mt_srand,
         decbin: decbin, bindec: bindec, dechex: dechex, hexdec: hexdec,
         decoct: decoct, octdec: octdec, base_convert: base_convert,
@@ -1809,33 +1967,12 @@
         connection_aborted: connection_aborted, hrtime: hrtime, shuffle: shuffle,
         include: include_, include_once: include_once_,
         require: require_, require_once: require_once_,
-        exp: exp,
         log: log,
-        log10: log10,
-        log2: log2,
-        log1p: log1p,
-        expm1: expm1,
-        sin: sin,
-        cos: cos,
-        tan: tan,
-        asin: asin,
-        acos: acos,
-        atan: atan,
-        atan2: atan2,
-        sinh: sinh,
-        cosh: cosh,
-        tanh: tanh,
-        asinh: asinh,
-        acosh: acosh,
-        atanh: atanh,
         deg2rad: deg2rad,
         rad2deg: rad2deg,
-        hypot: hypot,
         intdiv: intdiv,
         fdiv: fdiv,
-        is_infinite: is_infinite,
         mt_getrandmax: mt_getrandmax,
-        lcg_value: lcg_value,
         strrchr: strrchr,
         strripos: strripos,
         strspn: strspn,
@@ -1948,6 +2085,7 @@
         interface_exists: interface_exists, jhp_declare_interface: jhp_declare_interface,
         metaphone: metaphone,
         __jhp_args: __jhp_args, __jhp_nargs: __jhp_nargs, __jhp_arg: __jhp_arg,
+        __jhp_key: __jhp_key,
         __jhp_publish: __jhp_publish,
         func_get_args: func_get_args, func_num_args: func_num_args, func_get_arg: func_get_arg,
         __jhp_compact: __jhp_compact,
@@ -2049,10 +2187,10 @@
             out(dumpValue(arguments[i], 0) + '\n');
     }
     function dumpValue(v, depth) {
-        var pad = str_repeat('  ', depth);
+        var pad = '  '.repeat(depth);
         if (v === null || v === undefined) return pad + 'NULL';
         if (typeof v === 'boolean') return pad + 'bool(' + (v ? 'true' : 'false') + ')';
-        if (typeof v === 'number') return pad + (is_int(v) ? 'int(' + v + ')' : 'float(' + v + ')');
+        if (typeof v === 'number') return pad + (Number.isInteger(v) ? 'int(' + v + ')' : 'float(' + v + ')');
         if (typeof v === 'string') return pad + 'string(' + v.length + ') "' + v + '"';
         if (Array.isArray(v)) {
             var s = pad + 'array(' + v.length + ') {\n';
@@ -2075,7 +2213,7 @@
         return true;
     }
     function printValue(v, depth) {
-        var pad = str_repeat('    ', depth);
+        var pad = '    '.repeat(depth);
         if (v === null || v === undefined) return pad;
         if (typeof v !== 'object') return pad + String(v);
         var s = 'Array\n' + pad + '(\n';
@@ -2093,7 +2231,7 @@
         return null;
     }
     function exportValue(v, depth) {
-        var pad = str_repeat('  ', depth);
+        var pad = '  '.repeat(depth);
         if (v === null || v === undefined) return 'NULL';
         if (typeof v === 'boolean') return v ? 'true' : 'false';
         if (typeof v === 'number') return String(v);
@@ -2130,15 +2268,6 @@
         else r = whole + 1;                                   /* HALF_UP */
         return sign * r / m;
     }
-    function floor(v) { return Math.floor(Number(v)); }
-    function ceil(v) { return Math.ceil(Number(v)); }
-    function abs(v) { return Math.abs(Number(v)); }
-    function pow(a, b) { return Math.pow(a, b); }
-    function sqrt(v) { return Math.sqrt(Number(v)); }
-    function fmod(a, b) { return Number(a) % Number(b); }
-    function pi() { return Math.PI; }
-    function is_nan(v) { return typeof v === 'number' && isNaN(v); }
-    function is_finite(v) { return typeof v === 'number' && isFinite(v); }
     function _minmax(args, sign) {
         var list;
         if (args.length === 1 && args[0] !== null && typeof args[0] === 'object')
@@ -2193,31 +2322,12 @@
     /* ================================================================== */
 
     /* ---- math ------------------------------------------------------- */
-    function exp(x) { return Math.exp(Number(x)); }
     function log(x, base) {
         x = Number(x);
         return base === undefined ? Math.log(x) : Math.log(x) / Math.log(Number(base));
     }
-    function log10(x) { return Math.log(Number(x)) / Math.LN10; }
-    function log2(x) { return Math.log(Number(x)) / Math.LN2; }
-    function log1p(x) { var v = Number(x); return Math.log1p ? Math.log1p(v) : Math.log(1 + v); }
-    function expm1(x) { var v = Number(x); return Math.expm1 ? Math.expm1(v) : Math.exp(v) - 1; }
-    function sin(x) { return Math.sin(Number(x)); }
-    function cos(x) { return Math.cos(Number(x)); }
-    function tan(x) { return Math.tan(Number(x)); }
-    function asin(x) { return Math.asin(Number(x)); }
-    function acos(x) { return Math.acos(Number(x)); }
-    function atan(x) { return Math.atan(Number(x)); }
-    function atan2(y, x) { return Math.atan2(Number(y), Number(x)); }
-    function sinh(x) { return Math.sinh(Number(x)); }
-    function cosh(x) { return Math.cosh(Number(x)); }
-    function tanh(x) { return Math.tanh(Number(x)); }
-    function asinh(x) { var v = Number(x); return Math.asinh ? Math.asinh(v) : Math.log(v + Math.sqrt(v * v + 1)); }
-    function acosh(x) { var v = Number(x); return Math.acosh ? Math.acosh(v) : Math.log(v + Math.sqrt(v * v - 1)); }
-    function atanh(x) { var v = Number(x); return Math.atanh ? Math.atanh(v) : 0.5 * Math.log((1 + v) / (1 - v)); }
     function deg2rad(d) { return Number(d) * Math.PI / 180; }
     function rad2deg(r) { return Number(r) * 180 / Math.PI; }
-    function hypot(x, y) { x = Number(x); y = Number(y); return Math.sqrt(x * x + y * y); }
     function intdiv(a, b) {
         a = Math.trunc(Number(a)); b = Math.trunc(Number(b));
         if (b === 0)
@@ -2232,9 +2342,7 @@
         }
         return a / b;
     }
-    function is_infinite(v) { return typeof v === 'number' && !isFinite(v) && !isNaN(v); }
     function mt_getrandmax() { return 2147483647; }
-    function lcg_value() { return Math.random(); }
 
     /* ---- strings ---------------------------------------------------- */
     function strrchr(h, needle) {
@@ -2539,7 +2647,7 @@
     function get_debug_type(v) {
         if (v === null || v === undefined) return 'null';
         if (typeof v === 'boolean') return 'bool';
-        if (typeof v === 'number') return is_int(v) ? 'int' : 'float';
+        if (typeof v === 'number') return Number.isInteger(v) ? 'int' : 'float';
         if (typeof v === 'string') return 'string';
         if (Array.isArray(v)) return 'array';
         if (typeof v === 'function') return 'Closure';
@@ -2668,6 +2776,13 @@
        name-based callback in PHP needs (call_user_func, array_map('f'),
        function_exists, is_callable). */
     var userFuncs = {};
+    /* PHP array keys that look like integers are integers; "01" stays a string */
+    function __jhp_key(k) {
+        var s = String(k);
+        if (/^-?(0|[1-9][0-9]*)$/.test(s) && String(Number(s)) === s)
+            return Number(s);
+        return s;
+    }
     function __jhp_publish(obj) {
         Object.keys(obj).forEach(function (k) { userFuncs[k] = obj[k]; });
         return null;
@@ -2771,17 +2886,14 @@
         return isNaN(n) ? 0 : n;
     }
     function getdate(ts) {
-        var t = (ts === undefined ? Math.floor(Date.now() / 1000) : Number(ts)) * 1000;
-        var d = new Date(t);
-        var days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-        var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
-                      'August', 'September', 'October', 'November', 'December'];
+        var stamp = ts === undefined ? Math.floor(Date.now() / 1000) : Math.floor(Number(ts));
+        var p = _dateParts(stamp, false);
         return {
-            0: Math.floor(t / 1000),
-            seconds: d.getSeconds(), minutes: d.getMinutes(), hours: d.getHours(),
-            mday: d.getDate(), wday: d.getDay(), mon: d.getMonth() + 1,
-            year: d.getFullYear(), yday: Math.floor((t - new Date(d.getFullYear(), 0, 1).getTime()) / 86400000) + 1,
-            weekday: days[d.getDay()], month: months[d.getMonth()]
+            0: stamp,
+            seconds: p.s, minutes: p.i, hours: p.H,
+            mday: p.d, wday: p.w, mon: p.m,
+            year: p.Y, yday: p.yday,
+            weekday: DAYS[p.w], month: MONTHS[p.m - 1]
         };
     }
     function cal_days_in_month(cal, month, year) {
@@ -3611,8 +3723,8 @@
         return out2;
     }
     function gmmktime(h, m, s2, mo, d, y) {
-        var dt = new Date(Date.UTC(y, mo - 1, d, h, m, s2));
-        return Math.floor(dt.getTime() / 1000);
+        return Math.floor(Date.UTC(Number(y), Number(mo) - 1, Number(d),
+                                   Number(h), Number(m), Number(s2)) / 1000);
     }
     function getmypid() { return J.pid(); }
     function ini_get(k) { var v = J.ini(String(k)); return v === undefined ? false : v; }

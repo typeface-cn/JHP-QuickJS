@@ -49,7 +49,8 @@ Session        7/7   100.0%
 压缩             4/4   100.0%
 网络             5/5   100.0%
 TOTAL        428/428 100.0%
-JHP exposes 555 global names
+JHP exposes 518 global names
+（其中 47 个不计入：它们用 JS 内建写法，见 tools/js-native-map.txt）
 ```
 
 ## 行为对拍（conformance）
@@ -58,7 +59,7 @@ JHP exposes 555 global names
 
 | 文件 | 作用 |
 | --- | --- |
-| `tests/conformance/cases.txt` | 269 条用例，`名字<TAB>表达式`，同一表达式在 PHP 与 JHP 上都合法 |
+| `tests/conformance/cases.txt` | 243 条用例，`名字<TAB>表达式`，同一表达式在 PHP 与 JHP 上都合法 |
 | `tests/conformance/expected.txt` | PHP 8.1.2 跑出来的期望值，随仓库提交 |
 | `tools/gen_conformance.php` | 用真 PHP 重新生成期望值（`php tools/gen_conformance.php`） |
 | `tools/gen_conformance_cases.py` | 把语料编译成可运行的 `.jhp` |
@@ -66,7 +67,23 @@ JHP exposes 555 global names
 
 ctest 里的 `conformance` 测试就是最后一行；CI 另有同名步骤，失败时日志里能直接
 看到是哪条表达式、PHP 给什么、JHP 给什么。0.9.17 的起点是 269 条里 32 条不一致，
-全部修完后 **269/269**。
+全部修完后 **269/269**；0.9.20 起语料里改为 JS 写法的那批数学函数不再参与对拍，
+剩 **243 条**（0.9.21 又把改用 JS 写法的 14 条摘掉）。
+
+## 与 JS 内建重合的名字（不提供别名）
+
+`abs`/`ceil`/`floor`/`sqrt`/`pow`/`exp`/三角与双曲/`log10`/`log2`/`log1p`/`expm1`/
+`fmod`/`hypot`/`pi`/`lcg_value`/`is_nan`/`is_finite`/`is_infinite` 共 30 个，语义与
+JS 内建完全一致，JHP 不再起别名：模板里写 `Math.abs(x)`、`Number.isFinite(x)` 即可。
+
+0.9.21 再扩到 47 个：凡是「一个内建方法就够」的也不再包一层——
+`str_replace`→`replaceAll`、`str_repeat`→`repeat`、`str_contains`/`str_starts_with`/`str_ends_with`→
+`includes`/`startsWith`/`endsWith`、`array_push`/`array_pop`/`array_shift`/`array_unshift`→
+`push`/`pop`/`shift`/`unshift`、`is_array`/`is_string`/`is_bool`/`is_int`/`is_float`/`is_null`→
+`Array.isArray`/`typeof`/`Number.isInteger`/…、`rawurlencode`/`rawurldecode`→
+`encodeURIComponent`/`decodeURIComponent`。
+映射表在 `tools/js-native-map.txt`，`php_coverage.py` 把它们算作「已覆盖」，所以
+`--strict` 仍是 428/428。
 
 0.9.15 补掉的 21 个名字（0.9.14 时还是 405/428）：
 

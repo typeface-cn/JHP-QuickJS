@@ -835,6 +835,258 @@ static void esc_literal(jhp_buf *b, const char *p, const char *end, const char *
     *pend = p;
 }
 
+/* ---- PHP variable interpolation -------------------------------------
+   '"$name"', '"$a[0]"', '"$a[\'k\']"', '"{$a[\'k\']}"' and '"$o->p"' all
+   interpolate in PHP; JS only knows template literals, so the literal is
+   lowered to a concatenation.  Single-quoted strings never interpolate. */
+
+static int dq_interpolates(const char *p, const char *end)
+{
+    const char *q = p + 1;
+    while (q < end && *q != '"') {
+        if (*q == '\\') {
+            q += 2;
+            continue;
+        }
+        if (*q == '$' && q + 1 < end &&
+            ((q[1] >= 'a' && q[1] <= 'z') || (q[1] >= 'A' && q[1] <= 'Z') ||
+             q[1] == '_' || q[1] == '{'))
+            return 1;
+        if (*q == '{' && q + 1 < end && q[1] == '$')
+            return 1;
+        q++;
+    }
+    return 0;
+}
+
+/* translate one PHP expression fragment: "->" becomes ".", and an unquoted
+   array index becomes a string key, exactly like PHP does inside strings */
+static void emit_expr_fragment(jhp_buf *b, const char *s, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        char c = s[i];
+        if (c == '-' && i + 1 < n && s[i + 1] == '>') {
+            jhp_buf_appendc(b, '.');
+            i += 2;
+            continue;
+        }
+        if (c == '[') {
+            size_t j = i + 1;
+            int depth = 1;
+            while (j < n) {
+                char d = s[j];
+                if (d == '"' || d == '\'') {
+                    char q = d;
+                    j++;
+                    while (j < n && s[j] != q) {
+                        if (s[j] == '\\')
+                            j++;
+                        j++;
+                    }
+                    if (j < n)
+                        j++;
+                    continue;
+                }
+                if (d == '[')
+                    depth++;
+                else if (d == ']') {
+                    if (--depth == 0)
+                        break;
+                }
+                j++;
+            }
+            jhp_buf_appendc(b, '[');
+            {
+                size_t a = i + 1, e = j;
+                int bare = (e > a);
+                size_t k;
+                while (a < e && (s[a] == ' ' || s[a] == '\t'))
+                    a++;
+                while (e > a && (s[e - 1] == ' ' || s[e - 1] == '\t'))
+                    e--;
+                for (k = a; k < e; k++) {
+                    /* "$r[$k]" is an expression, not the bare key 'a' of "$r[a]" */
+                    if (!is_ident(s[k]) || s[k] == '$')
+                        bare = 0;
+                }
+                if (bare && e > a && !(s[a] >= '0' && s[a] <= '9')) {
+                    jhp_buf_appendc(b, '"');
+                    emit_expr_fragment(b, s + a, e - a);
+                    jhp_buf_appendc(b, '"');
+                } else {
+                    emit_expr_fragment(b, s + a, e - a);
+                }
+            }
+            jhp_buf_appendc(b, ']');
+            i = (j < n) ? j + 1 : n;
+            continue;
+        }
+        jhp_buf_appendc(b, c);
+        i++;
+    }
+}
+
+/* [p] points at the opening quote; writes "(...)" into [b] and sets [pend] */
+static void esc_interp(jhp_buf *b, const char *p, const char *end, const char **pend)
+{
+    const char *q = p + 1;
+    size_t seg = 1;
+    int first = 1;
+
+    jhp_buf_appends(b, "(");
+    while (q < end && *q != '"') {
+        if (*q == '\\') {
+            q += 2;
+            continue;
+        }
+        if (*q == '$' && q + 1 < end && q[1] == '{') {
+            const char *close = memchr(q + 2, '}', (size_t)(end - (q + 2)));
+            if (close) {
+                if (q - (p + seg) > 0 || first) {
+                    jhp_buf tmp;
+                    const char *te;
+                    if (!first)
+                        jhp_buf_appends(b, " + ");
+                    jhp_buf_init(&tmp);
+                    jhp_buf_appendc(&tmp, '"');
+                    jhp_buf_append(&tmp, p + seg, (size_t)(q - (p + seg)));
+                    jhp_buf_appendc(&tmp, '"');
+                    te = tmp.data + tmp.len;
+                    esc_literal(b, tmp.data, te, &te);
+                    jhp_buf_free(&tmp);
+                    first = 0;
+                }
+                if (!first)
+                    jhp_buf_appends(b, " + ");
+                jhp_buf_appendc(b, '(');
+                jhp_buf_appendc(b, '$');
+                emit_expr_fragment(b, q + 2, (size_t)(close - (q + 2)));
+                jhp_buf_appendc(b, ')');
+                first = 0;
+                q = close + 1;
+                seg = (size_t)(q - p);
+                continue;
+            }
+        }
+        if (*q == '{' && q + 1 < end && q[1] == '$') {
+            const char *close = memchr(q + 2, '}', (size_t)(end - (q + 2)));
+            if (close) {
+                if (q - (p + seg) > 0) {
+                    jhp_buf tmp;
+                    const char *te;
+                    jhp_buf tmp2;
+                    jhp_buf_init(&tmp2);
+                    if (!first)
+                        jhp_buf_appends(b, " + ");
+                    jhp_buf_init(&tmp);
+                    jhp_buf_appendc(&tmp, '"');
+                    jhp_buf_append(&tmp, p + seg, (size_t)(q - (p + seg)));
+                    jhp_buf_appendc(&tmp, '"');
+                    te = tmp.data + tmp.len;
+                    esc_literal(b, tmp.data, te, &te);
+                    jhp_buf_free(&tmp);
+                    jhp_buf_free(&tmp2);
+                    first = 0;
+                }
+                if (!first)
+                    jhp_buf_appends(b, " + ");
+                jhp_buf_appendc(b, '(');
+                emit_expr_fragment(b, q + 1, (size_t)(close - (q + 1)));
+                jhp_buf_appendc(b, ')');
+                first = 0;
+                q = close + 1;
+                seg = (size_t)(q - p);
+                continue;
+            }
+        }
+        if (*q == '$' && q + 1 < end &&
+            ((q[1] >= 'a' && q[1] <= 'z') || (q[1] >= 'A' && q[1] <= 'Z') || q[1] == '_')) {
+            const char *e = q + 1;
+            while (e < end && (is_ident(*e)))
+                e++;
+            /* "$a[0]" / "$a['k']" / "$o->p" */
+            while (e < end) {
+                if (*e == '[') {
+                    const char *cl = e + 1;
+                    int depth = 1;
+                    while (cl < end && depth) {
+                        if (*cl == '"' || *cl == '\'') {
+                            char qq = *cl;
+                            cl++;
+                            while (cl < end && *cl != qq) {
+                                if (*cl == '\\')
+                                    cl++;
+                                cl++;
+                            }
+                            if (cl < end)
+                                cl++;
+                            continue;
+                        }
+                        if (*cl == '[')
+                            depth++;
+                        else if (*cl == ']')
+                            depth--;
+                        if (depth)
+                            cl++;
+                    }
+                    e = (cl < end) ? cl + 1 : end;
+                    continue;
+                }
+                if (*e == '-' && e + 1 < end && e[1] == '>') {
+                    e += 2;
+                    while (e < end && is_ident(*e))
+                        e++;
+                    continue;
+                }
+                break;
+            }
+            if (q - (p + seg) > 0) {
+                jhp_buf tmp;
+                const char *te;
+                if (!first)
+                    jhp_buf_appends(b, " + ");
+                jhp_buf_init(&tmp);
+                jhp_buf_appendc(&tmp, '"');
+                jhp_buf_append(&tmp, p + seg, (size_t)(q - (p + seg)));
+                jhp_buf_appendc(&tmp, '"');
+                te = tmp.data + tmp.len;
+                esc_literal(b, tmp.data, te, &te);
+                jhp_buf_free(&tmp);
+                first = 0;
+            }
+            if (!first)
+                jhp_buf_appends(b, " + ");
+            jhp_buf_appendc(b, '(');
+            emit_expr_fragment(b, q, (size_t)(e - q));
+            jhp_buf_appendc(b, ')');
+            first = 0;
+            q = e;
+            seg = (size_t)(q - p);
+            continue;
+        }
+        q++;
+    }
+    if (q - (p + seg) > 0) {
+        jhp_buf tmp;
+        const char *te;
+        if (!first)
+            jhp_buf_appends(b, " + ");
+        jhp_buf_init(&tmp);
+        jhp_buf_appendc(&tmp, '"');
+        jhp_buf_append(&tmp, p + seg, (size_t)(q - (p + seg)));
+        jhp_buf_appendc(&tmp, '"');
+        te = tmp.data + tmp.len;
+        esc_literal(b, tmp.data, te, &te);
+        jhp_buf_free(&tmp);
+        first = 0;
+    }
+    if (first)
+        jhp_buf_appends(b, "\"\"");
+    jhp_buf_appends(b, ")");
+    *pend = (q < end) ? q + 1 : end;
+}
+
 /* A JS regex literal can contain quotes, braces and slashes, so both the
    string rewriter and the top-level declaration scan have to step over it.
    "/" only starts a regex where an expression may begin - the usual
@@ -889,7 +1141,10 @@ static char *convert_php_strings(const char *code, size_t len, size_t *outlen)
 
         if (c == '"' || c == '\'') {
             const char *pend = code + len;
-            esc_literal(&b, code + i, code + len, &pend);
+            if (c == '"' && dq_interpolates(code + i, code + len))
+                esc_interp(&b, code + i, code + len, &pend);
+            else
+                esc_literal(&b, code + i, code + len, &pend);
             i = (size_t)(pend - code);
             continue;
         }
@@ -926,6 +1181,53 @@ static char *convert_php_strings(const char *code, size_t len, size_t *outlen)
             jhp_buf_append(&b, code + i, j - i);
             i = j;
             continue;
+        }
+        /* PHP string concatenation: "a" . $b and $a .= "b".  A "." that is
+           clearly a JS member access (no spaces, followed by an identifier) is
+           left alone, as are "1.5" and "..."; everything else becomes "+". */
+        if (c == '.' && i + 1 < len && code[i + 1] == '=' && prev != '.') {
+            jhp_buf_appendc(&b, '+');
+            jhp_buf_appendc(&b, '=');
+            i += 2;
+            continue;
+        }
+        if (c == '.' && prev != '.') {
+            char nx = (i + 1 < len) ? code[i + 1] : 0;
+            int ws_before = (i > 0 && (code[i - 1] == ' ' || code[i - 1] == '\t' ||
+                                       code[i - 1] == '\n' || code[i - 1] == '\r'));
+            int ws_after = (nx == ' ' || nx == '\t' || nx == '\n' || nx == '\r');
+            int left_digit = (i > 0 && code[i - 1] >= '0' && code[i - 1] <= '9');
+            int right_digit = (nx >= '0' && nx <= '9');
+            if (nx == '.') {
+                jhp_buf_appendc(&b, c);       /* "..." stays */
+                i++;
+                continue;
+            }
+            if (left_digit && right_digit) {  /* "1.5" */
+                jhp_buf_appendc(&b, c);
+                i++;
+                continue;
+            }
+            /* "c1.join" must stay a member call, so a digit on the left only
+               means concatenation when a digit follows too ("$n.5") */
+            if (ws_before || ws_after || nx == '$' || nx == '"' || nx == '\'' ||
+                nx == '(' || (nx >= '0' && nx <= '9')) {
+                jhp_buf_appendc(&b, '+');
+                i++;
+                continue;
+            }
+        }
+        /* PHP's shorthand ternary "$a ?: $b" returns $a when it is truthy; JS
+           "||" has exactly that value semantics (single evaluation too). */
+        if (c == '?' && i + 1 < len) {
+            size_t k = i + 1;
+            while (k < len && (code[k] == ' ' || code[k] == '\t'))
+                k++;
+            if (k < len && code[k] == ':' && prev != '?') {
+                jhp_buf_appends(&b, "||");
+                i = k + 1;
+                continue;
+            }
         }
         if (c == '/' && i + 1 < len && code[i + 1] != '/' && code[i + 1] != '*' &&
             regex_starts_here(prev)) {
@@ -974,6 +1276,8 @@ static int rewrite_func_args(cstate *cs, const char *code, size_t chunk, size_t 
                              size_t len);
 static int rewrite_compact(cstate *cs, const char *code, size_t chunk, size_t *pi,
                            size_t len);
+static size_t match_paren_at(const char *s, size_t open, size_t len);
+static size_t skip_ws(const char *s, size_t i, size_t len);
 static int compile_file(cstate *cs, const char *path, int is_root);
 static char *resolve_include(jhp_request *r, const char *from, const char *inc);
 
@@ -1329,7 +1633,15 @@ static int rewrite_echo(cstate *cs, const char *code, size_t chunk, size_t *pi, 
         return 0;
     while (start < len && (code[start] == ' ' || code[start] == '\t'))
         start++;
-    if (start >= len || code[start] == '(' || code[start] == '.' || code[start] == '=')
+    /* "echo(...)" is the call form; but "echo (a), $b;" is PHP's statement with a
+       parenthesised first argument, recognised by the comma after the ")" */
+    if (start < len && code[start] == '(') {
+        size_t close = match_paren_at(code, start, len);
+        size_t after = close ? skip_ws(code, close + 1, len) : 0;
+        if (!close || after >= len || code[after] != ',')
+            return 0;
+    }
+    if (start >= len || code[start] == '.' || code[start] == '=')
         return 0;
     if (code[start] == '+' && start + 1 < len && code[start + 1] == '+')
         return 0;
@@ -1352,6 +1664,751 @@ static int rewrite_echo(cstate *cs, const char *code, size_t chunk, size_t *pi, 
     }
     *pi = e;
     return 1;
+}
+
+/* ---- PHP control structures ---------------------------------------
+   Templates are written in PHP, so the two spellings every template uses have
+   to work: "foreach ($a as $k => $v) { ... }" and the alternative syntax
+   "foreach ($a as $k => $v): ... endforeach;", whose pieces are usually spread
+   over several <?js ... js?> chunks.  Both are lowered to plain JS loops; the
+   whole template still compiles into one function body, so the braces emitted
+   for the alternative form stay balanced across chunks. */
+
+static size_t skip_ws(const char *s, size_t i, size_t len)
+{
+    while (i < len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n'))
+        i++;
+    return i;
+}
+
+/* index past a string/comment starting at i, or i when there is none */
+static size_t skip_opaque(const char *s, size_t i, size_t len)
+{
+    char c = s[i];
+    if (c == '"' || c == '\'' || c == '`') {
+        char q = c;
+        i++;
+        while (i < len) {
+            if (s[i] == '\\') {
+                i += 2;
+                continue;
+            }
+            if (s[i] == q)
+                return i + 1;
+            i++;
+        }
+        return len;
+    }
+    if (c == '/' && i + 1 < len && s[i + 1] == '/') {
+        while (i < len && s[i] != '\n')
+            i++;
+        return i;
+    }
+    if (c == '/' && i + 1 < len && s[i + 1] == '*') {
+        i += 2;
+        while (i + 1 < len && !(s[i] == '*' && s[i + 1] == '/'))
+            i++;
+        return i + 2 < len ? i + 2 : len;
+    }
+    return i;
+}
+
+/* index of the ")" matching the "(" at [open], or 0 */
+static size_t match_paren_at(const char *s, size_t open, size_t len)
+{
+    int depth = 0;
+    size_t i = open;
+    while (i < len) {
+        char c = s[i];
+        size_t nx = skip_opaque(s, i, len);
+        if (nx != i) {
+            i = nx;
+            continue;
+        }
+        if (c == '(') {
+            depth++;
+        } else if (c == ')') {
+            if (--depth == 0)
+                return i;
+        }
+        i++;
+    }
+    return 0;
+}
+
+/* index of the "}" matching the "{" at [open], or 0 */
+static size_t match_brace_at(const char *s, size_t open, size_t len)
+{
+    int depth = 0;
+    size_t i = open;
+    while (i < len) {
+        char c = s[i];
+        size_t nx = skip_opaque(s, i, len);
+        if (nx != i) {
+            i = nx;
+            continue;
+        }
+        if (c == '{') {
+            depth++;
+        } else if (c == '}') {
+            if (--depth == 0)
+                return i;
+        }
+        i++;
+    }
+    return 0;
+}
+
+/* ---- PHP array literals --------------------------------------------
+   "['k' => 1]" and "array('k' => 1)" are ordered maps; the runtime models them
+   as JS objects (or arrays when the keys are 0..n-1), so the literal has to be
+   turned into a JS literal.  Without this, any PHP template that writes an
+   associative array fails to parse. */
+
+static size_t match_bracket_at(const char *s, size_t open, size_t len)
+{
+    int depth = 0;
+    size_t i = open;
+    while (i < len) {
+        char c = s[i];
+        size_t nx = skip_opaque(s, i, len);
+        if (nx != i) {
+            i = nx;
+            continue;
+        }
+        if (c == '[') {
+            depth++;
+        } else if (c == ']') {
+            if (--depth == 0)
+                return i;
+        }
+        i++;
+    }
+    return 0;
+}
+
+/* is the "[" at [i] the start of a literal rather than a subscript? */
+static int expr_starts(const char *code, size_t i)
+{
+    static const char *kw[] = { "return", "case", "echo", "print", "in", "of", "new",
+                                "typeof", "void", "delete", "yield", "await", "throw",
+                                "else", "do" };
+    size_t q = i, s, n, k;
+
+    while (q > 0 && (code[q - 1] == ' ' || code[q - 1] == '\t' ||
+                     code[q - 1] == '\r' || code[q - 1] == '\n'))
+        q--;
+    if (q == 0)
+        return 1;
+    if (is_ident(code[q - 1])) {
+        s = q;
+        while (s > 0 && is_ident(code[s - 1]))
+            s--;
+        n = q - s;
+        for (k = 0; k < sizeof kw / sizeof kw[0]; k++) {
+            if (n == strlen(kw[k]) && !strncmp(code + s, kw[k], n))
+                return 1;
+        }
+        return 0;
+    }
+    switch (code[q - 1]) {
+    case ')': case ']': case '"': case '\'': case '`': case '.': case '?':
+        return 0;
+    default:
+        return 1;
+    }
+}
+
+/* split [from,to) on top-level commas; returns the next element start */
+static size_t next_elem(const char *s, size_t from, size_t to, size_t *end_out)
+{
+    int depth = 0;
+    size_t i = from;
+    while (i < to) {
+        char c = s[i];
+        size_t nx = skip_opaque(s, i, to);
+        if (nx != i) {
+            i = nx;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+        } else if (c == ')' || c == ']' || c == '}') {
+            depth--;
+        } else if (c == ',' && depth == 0) {
+            *end_out = i;
+            return i + 1;
+        }
+        i++;
+    }
+    *end_out = to;
+    return to;
+}
+
+/* top-level "=>" in [from,to), or 0 */
+static size_t find_arrow(const char *s, size_t from, size_t to)
+{
+    int depth = 0;
+    size_t i = from;
+    while (i < to) {
+        char c = s[i];
+        size_t nx = skip_opaque(s, i, to);
+        if (nx != i) {
+            i = nx;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+        } else if (c == ')' || c == ']' || c == '}') {
+            depth--;
+        } else if (c == '=' && depth == 0 && i + 1 < to && s[i + 1] == '>') {
+            return i;
+        }
+        i++;
+    }
+    return 0;
+}
+
+static int is_key_literal(const char *s, size_t from, size_t to)
+{
+    size_t i = from, n = 0;
+    while (to > from && (s[to - 1] == ' ' || s[to - 1] == '\t' || s[to - 1] == '\n' ||
+                         s[to - 1] == '\r'))
+        to--;
+    while (from < to && (s[from] == ' ' || s[from] == '\t' || s[from] == '\n' ||
+                         s[from] == '\r'))
+        from++;
+    if (from >= to)
+        return 0;
+    if (s[from] == '\'' || s[from] == '"')
+        return s[to - 1] == s[from];
+    for (i = from; i < to; i++) {
+        if (s[i] == '-' && i == from)
+            continue;
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+        n++;
+    }
+    return n > 0;
+}
+
+static int key_is_int(const char *s, size_t from, size_t to, long long *out)
+{
+    size_t i = from;
+    long long v = 0;
+    int neg = 0;
+    while (to > from && (s[to - 1] == ' ' || s[to - 1] == '\t' || s[to - 1] == '\n' ||
+                         s[to - 1] == '\r'))
+        to--;
+    while (from < to && (s[from] == ' ' || s[from] == '\t' || s[from] == '\n' ||
+                         s[from] == '\r'))
+        from++;
+    if (from < to && s[from] == '-') {
+        neg = 1;
+        from++;
+    }
+    if (from >= to)
+        return 0;
+    for (i = from; i < to; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+        v = v * 10 + (s[i] - '0');
+    }
+    *out = neg ? -v : v;
+    return 1;
+}
+
+/* convert the body [from,to) of a PHP array literal and emit the JS literal */
+static int emit_array_literal(cstate *cs, const char *code, size_t from, size_t to)
+{
+    typedef struct { size_t ks, ke, vs, ve; int has_key; } elem;
+    elem *items = NULL;
+    size_t count = 0, cap = 0, pos = from;
+    int list = 1;
+    long long expect = 0;
+    size_t k;
+    jhp_buf b;
+
+    while (pos < to) {
+        size_t e, arrow, vs, ve, s = pos;
+        pos = next_elem(code, pos, to, &e);
+        vs = s;
+        ve = e;
+        while (vs < ve && (code[vs] == ' ' || code[vs] == '\t' || code[vs] == '\n' ||
+                           code[vs] == '\r'))
+            vs++;
+        while (ve > vs && (code[ve - 1] == ' ' || code[ve - 1] == '\t' ||
+                           code[ve - 1] == '\n' || code[ve - 1] == '\r'))
+            ve--;
+        if (vs >= ve)
+            continue;                      /* empty slot / trailing comma */
+        arrow = find_arrow(code, vs, ve);
+        if (count == cap) {
+            size_t nc = cap ? cap * 2 : 8;
+            elem *np = realloc(items, nc * sizeof *np);
+            if (!np) {
+                free(items);
+                return -1;
+            }
+            items = np;
+            cap = nc;
+        }
+        items[count].has_key = arrow ? 1 : 0;
+        if (arrow) {
+            size_t ke = arrow;
+            while (ke > vs && (code[ke - 1] == ' ' || code[ke - 1] == '\t'))
+                ke--;
+            items[count].ks = vs;
+            items[count].ke = ke;
+            {
+                size_t v2 = arrow + 2;
+                while (v2 < ve && (code[v2] == ' ' || code[v2] == '\t'))
+                    v2++;
+                items[count].vs = v2;
+                items[count].ve = ve;
+            }
+        } else {
+            items[count].ks = items[count].ke = 0;
+            items[count].vs = vs;
+            items[count].ve = ve;
+        }
+        count++;
+    }
+
+    /* a literal whose keys are exactly 0..n-1 stays a JS array */
+    for (k = 0; k < count && list; k++) {
+        long long kv;
+        if (!items[k].has_key) {
+            expect++;
+            continue;
+        }
+        if (!key_is_int(code, items[k].ks, items[k].ke, &kv) || kv != expect)
+            list = 0;
+        expect++;
+    }
+    /* a map built from string keys cannot be a JS array literal */
+    if (list && count) {
+        for (k = 0; k < count; k++) {
+            if (items[k].has_key &&
+                !key_is_int(code, items[k].ks, items[k].ke, (long long[]){ 0 }))
+                list = 0;
+        }
+    }
+
+    jhp_buf_init(&b);
+    if (list && count == 0) {
+        jhp_buf_appends(&b, "[]");
+    } else if (list) {
+        jhp_buf_appends(&b, "[");
+        for (k = 0; k < count; k++) {
+            if (k)
+                jhp_buf_appends(&b, ", ");
+            jhp_buf_append(&b, code + items[k].vs, items[k].ve - items[k].vs);
+        }
+        jhp_buf_appends(&b, "]");
+    } else {
+        long long next = 0;
+        jhp_buf_appends(&b, "{");
+        for (k = 0; k < count; k++) {
+            long long kv = next;
+            int have = 0;
+            if (k)
+                jhp_buf_appends(&b, ", ");
+            if (items[k].has_key) {
+                if (key_is_int(code, items[k].ks, items[k].ke, &kv))
+                    have = 1;
+                if (is_key_literal(code, items[k].ks, items[k].ke)) {
+                    jhp_buf_append(&b, code + items[k].ks, items[k].ke - items[k].ks);
+                } else {
+                    jhp_buf_appends(&b, "[");
+                    jhp_buf_append(&b, code + items[k].ks, items[k].ke - items[k].ks);
+                    jhp_buf_appends(&b, "]");
+                }
+            } else {
+                jhp_buf_printf(&b, "%lld", kv);
+            }
+            jhp_buf_appends(&b, ": ");
+            jhp_buf_append(&b, code + items[k].vs, items[k].ve - items[k].vs);
+            if (have && kv >= next)
+                next = kv + 1;
+            else if (!have)
+                next++;
+        }
+        jhp_buf_appends(&b, "}");
+    }
+    free(items);
+    if (b.failed) {
+        jhp_buf_free(&b);
+        return -1;
+    }
+    /* the values may hold nested literals of either spelling */
+    if (compile_code(cs, b.data, b.len, NULL, 0) != 0) {
+        jhp_buf_free(&b);
+        return -1;
+    }
+    jhp_buf_free(&b);
+    return 1;
+}
+
+/* "$arr[] = $v" appends; PHP's empty subscript has no JS counterpart, so it
+   becomes a push().  Returns 1 when it rewrote, 0 when the "[...]" is an
+   ordinary literal or subscript. */
+static int rewrite_array_append(cstate *cs, const char *code, size_t chunk, size_t *pi,
+                                size_t len)
+{
+    size_t i = *pi, j, k, lv, e, body;
+    int depth;
+
+    if (code[i] != '[')
+        return 0;
+    j = skip_ws(code, i + 1, len);
+    if (j >= len || code[j] != ']')
+        return 0;
+    k = skip_ws(code, j + 1, len);
+    if (k >= len || code[k] != '=')
+        return 0;
+    if (k + 1 < len && (code[k + 1] == '=' || code[k + 1] == '>'))
+        return 0;
+
+    /* the lvalue must be a variable chain: $a, $a[0], $a["k"]["j"] */
+    lv = i;
+    depth = 0;
+    while (lv > 0) {
+        char c = code[lv - 1];
+        if (c == ']') {
+            depth++;
+            lv--;
+            continue;
+        }
+        if (c == '[') {
+            if (depth == 0)
+                break;
+            depth--;
+            lv--;
+            continue;
+        }
+        if (depth > 0) {
+            lv--;
+            continue;
+        }
+        if (is_ident(c)) {
+            lv--;
+            continue;
+        }
+        break;
+    }
+    if (lv >= i || code[lv] != '$')
+        return 0;
+
+    e = stmt_end(code, k + 1, len);
+    body = e;
+    while (body > k + 1 && (code[body - 1] == ';' || code[body - 1] == '\n' ||
+                            code[body - 1] == ' ' || code[body - 1] == '\t'))
+        body--;
+
+    if (lv > chunk)
+        emit(cs, code + chunk, lv - chunk);
+    /* "$a[] = $v" auto-vivifies in PHP: "(a = a || []).push(v)" */
+    emit_s(cs, "(");
+    emit(cs, code + lv, i - lv);
+    emit_s(cs, " = ");
+    emit(cs, code + lv, i - lv);
+    emit_s(cs, " || []).push(");
+    if (compile_code(cs, code + k + 1, body - (k + 1), NULL, 0) != 0)
+        return -1;
+    emit_s(cs, ")");
+    if (body < e)
+        emit_s(cs, ";");
+    *pi = e;
+    return 1;
+}
+
+/* "array(...)" / "[...]" - only the forms that need a rewrite (with "=>") */
+static int rewrite_array_literal(cstate *cs, const char *code, size_t chunk, size_t *pi,
+                                 size_t len, int keyword)
+{
+    size_t i = *pi, open, close;
+
+    if (keyword) {
+        open = skip_ws(code, i + 5, len);
+        if (open >= len || code[open] != '(')
+            return 0;
+        close = match_paren_at(code, open, len);
+        if (!close)
+            return 0;
+        if (!find_arrow(code, open + 1, close))
+            return 0;                       /* plain list: JS "[]" handles it */
+    } else {
+        open = i;
+        if (!expr_starts(code, i))
+            return 0;
+        close = match_bracket_at(code, open, len);
+        if (!close)
+            return 0;
+        if (!find_arrow(code, open + 1, close))
+            return 0;
+    }
+    if (i > chunk)
+        emit(cs, code + chunk, i - chunk);
+    if (emit_array_literal(cs, code, open + 1, close) != 1)
+        return -1;
+    *pi = close + 1;
+    return 1;
+}
+
+/* foreach ($expr as [$k =>] $v) { body }   /   ... ) : body endforeach; */
+static int rewrite_foreach(cstate *cs, const char *code, size_t chunk, size_t *pi, size_t len)
+{
+    static int seq;
+    size_t i = *pi, j, close, k, aspos = 0, arrow = 0, vs, ve, m, n;
+    int depth = 0, num;
+
+    if (i + 7 > len || strncmp(code + i, "foreach", 7))
+        return 0;
+    if (i + 7 < len && is_ident(code[i + 7]))
+        return 0;
+    j = skip_ws(code, i + 7, len);
+    if (j >= len || code[j] != '(')
+        return 0;
+    close = match_paren_at(code, j, len);
+    if (!close)
+        return 0;
+
+    /* locate the top-level "as" */
+    for (k = j + 1; k < close; ) {
+        char c = code[k];
+        size_t nx = skip_opaque(code, k, len);
+        if (nx != k) {
+            k = nx;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+        } else if (c == ')' || c == ']' || c == '}') {
+            depth--;
+        } else if (depth == 0 && (c == 'a' || c == 'A') && k + 2 <= close &&
+                   (code[k + 1] == 's' || code[k + 1] == 'S') &&
+                   (k == 0 || !is_ident(code[k - 1])) &&
+                   (k + 2 >= len || !is_ident(code[k + 2]))) {
+            aspos = k;
+            break;
+        }
+        k++;
+    }
+    if (!aspos)
+        return 0;                  /* not the array form - leave it alone */
+
+    vs = skip_ws(code, aspos + 2, len);
+    /* top-level "=>" inside the variable part */
+    depth = 0;
+    for (k = vs; k < close; ) {
+        char c = code[k];
+        size_t nx = skip_opaque(code, k, len);
+        if (nx != k) {
+            k = nx;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+        } else if (c == ')' || c == ']' || c == '}') {
+            depth--;
+        } else if (depth == 0 && c == '=' && k + 1 < close && code[k + 1] == '>') {
+            arrow = k;
+            break;
+        }
+        k++;
+    }
+    ve = close;
+    while (ve > vs && (code[ve - 1] == ' ' || code[ve - 1] == '\t'))
+        ve--;
+    if (ve <= vs)
+        return 0;
+
+    if (i > chunk)
+        emit(cs, code + chunk, i - chunk);
+
+    num = ++seq;
+    {
+        char nb[16];
+        snprintf(nb, sizeof nb, "%d", num);
+        emit_s(cs, "var __fe");
+        emit_s(cs, nb);
+        emit_s(cs, " = (");
+        /* the expression may itself hold "[...]" / "array(...)" literals */
+        if (compile_code(cs, code + j + 1, aspos - (j + 1), NULL, 0) != 0)
+            return -1;
+        emit_s(cs, "); for (var __fk");
+        emit_s(cs, nb);
+        emit_s(cs, " in __fe");
+        emit_s(cs, nb);
+        emit_s(cs, ") { ");
+        if (arrow) {
+            n = arrow;
+            while (n > vs && (code[n - 1] == ' ' || code[n - 1] == '\t'))
+                n--;
+            emit_s(cs, "var ");
+            emit(cs, code + vs, n - vs);
+            emit_s(cs, " = __jhp_key(__fk");
+            emit_s(cs, nb);
+            emit_s(cs, "); ");
+            vs = skip_ws(code, arrow + 2, len);
+        }
+        while (vs < ve && code[vs] == '&')            /* by-reference: by value */
+            vs = skip_ws(code, vs + 1, len);
+        emit_s(cs, "var ");
+        emit(cs, code + vs, ve - vs);
+        emit_s(cs, " = __fe");
+        emit_s(cs, nb);
+        emit_s(cs, "[__fk");
+        emit_s(cs, nb);
+        emit_s(cs, "];");
+    }
+
+    m = skip_ws(code, close + 1, len);
+    if (m < len && code[m] == ':') {
+        /* alternative syntax: the body lives in later chunks and ends at
+           "endforeach", which becomes the closing brace */
+        *pi = m + 1;
+        return 1;
+    }
+    if (m < len && code[m] == '{') {
+        size_t body = match_brace_at(code, m, len);
+        if (!body) {
+            set_err(cs, "unterminated foreach body");
+            return -1;
+        }
+        emit_s(cs, " ");
+        if (compile_code(cs, code + m + 1, body - (m + 1), NULL, 0) != 0)
+            return -1;
+        emit_s(cs, "}");
+        *pi = body + 1;
+        return 1;
+    }
+    {
+        size_t e = stmt_end(code, m, len);
+        emit_s(cs, " ");
+        if (compile_code(cs, code + m, e - m, NULL, 0) != 0)
+            return -1;
+        emit_s(cs, "}");
+        *pi = e;
+    }
+    return 1;
+}
+
+/* if/while/for/switch (...) :   ->   ... ) {      and the end* keywords */
+static int rewrite_alt_syntax(cstate *cs, const char *code, size_t chunk, size_t *pi, size_t len)
+{
+    size_t i = *pi, j, close, m;
+    const char *endkw[] = { "endif", "endwhile", "endfor", "endswitch", "endforeach" };
+    size_t nend = sizeof endkw / sizeof endkw[0];
+    size_t e;
+
+    for (e = 0; e < nend; e++) {
+        size_t n = strlen(endkw[e]);
+        if (i + n <= len && !strncmp(code + i, endkw[e], n) &&
+            (i + n >= len || !is_ident(code[i + n]))) {
+            size_t k = skip_ws(code, i + n, len);
+            if (k < len && code[k] == ';')
+                k++;
+            if (i > chunk)
+                emit(cs, code + chunk, i - chunk);
+            emit_s(cs, "}");
+            if (k < len && code[k] == '\n')
+                emit_s(cs, "\n");
+            *pi = k;
+            return 1;
+        }
+    }
+
+    if (i + 4 <= len && !strncmp(code + i, "else", 4) &&
+        (i + 4 >= len || (!is_ident(code[i + 4]) && code[i + 4] != 'i'))) {
+        j = skip_ws(code, i + 4, len);
+        if (j < len && code[j] == ':') {
+            if (i > chunk)
+                emit(cs, code + chunk, i - chunk);
+            emit_s(cs, " } else { ");
+            *pi = j + 1;
+            return 1;
+        }
+        return 0;
+    }
+    if (i + 6 <= len && !strncmp(code + i, "elseif", 6) &&
+        (i + 6 >= len || !is_ident(code[i + 6]))) {
+        j = skip_ws(code, i + 6, len);
+        if (j < len && code[j] == '(') {
+            close = match_paren_at(code, j, len);
+            m = close ? skip_ws(code, close + 1, len) : 0;
+            if (close && m < len && code[m] == ':') {
+                if (i > chunk)
+                    emit(cs, code + chunk, i - chunk);
+                emit_s(cs, " } else if (");
+                if (compile_code(cs, code + j + 1, close - (j + 1), NULL, 0) != 0)
+                    return -1;
+                emit_s(cs, ") {");
+                *pi = m + 1;
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    {
+        const char *kw[] = { "if", "while", "for", "switch" };
+        size_t nkw = sizeof kw / sizeof kw[0];
+        size_t w;
+        for (w = 0; w < nkw; w++) {
+            size_t n = strlen(kw[w]);
+            if (i + n > len || strncmp(code + i, kw[w], n))
+                continue;
+            if (i + n < len && (is_ident(code[i + n]) || code[i + n] == '.'))
+                continue;
+            /* must start a statement: either the first token on its line, or
+               following a punctuation that can end a statement (a trailing
+               "// comment" on the previous line is not a code character) */
+            if (i > 0) {
+                size_t ls = i;
+                int only_ws = 1;
+                while (ls > 0 && code[ls - 1] != '\n')
+                    ls--;
+                for (size_t z = ls; z < i; z++)
+                    if (code[z] != ' ' && code[z] != '\t' && code[z] != '\r') {
+                        only_ws = 0;
+                        break;
+                    }
+                if (!only_ws) {
+                    size_t q = i;
+                    while (q > 0 && (code[q - 1] == ' ' || code[q - 1] == '\t' ||
+                                     code[q - 1] == '\r' || code[q - 1] == '\n'))
+                        q--;
+                    if (q > 0) {
+                        char prev = code[q - 1];
+                        if (prev != ';' && prev != '{' && prev != '}' && prev != ':' &&
+                            prev != ')' && prev != '\n')
+                            continue;
+                    }
+                }
+            }
+            j = skip_ws(code, i + n, len);
+            if (j >= len || code[j] != '(')
+                continue;
+            close = match_paren_at(code, j, len);
+            if (!close)
+                continue;
+            m = skip_ws(code, close + 1, len);
+            if (m >= len || code[m] != ':')
+                return 0;
+            if (i > chunk)
+                emit(cs, code + chunk, i - chunk);
+            emit_s(cs, kw[w]);
+            emit_s(cs, " (");
+            if (compile_code(cs, code + j + 1, close - (j + 1), NULL, 0) != 0)
+                return -1;
+            emit_s(cs, ") {");
+            *pi = m + 1;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* does this code fragment end in a way that accepts another statement? */
@@ -1592,6 +2649,22 @@ static int compile_code_raw(cstate *cs, const char *code, size_t len, const char
             i += 2;
             continue;
         }
+        if (c == '[') {
+            int rr = rewrite_array_append(cs, code, chunk, &i, len);
+            if (rr < 0)
+                return -1;
+            if (rr > 0) {
+                chunk = i;
+                continue;
+            }
+            rr = rewrite_array_literal(cs, code, chunk, &i, len, 0);
+            if (rr < 0)
+                return -1;
+            if (rr > 0) {
+                chunk = i;
+                continue;
+            }
+        }
 
         if (is_ident(c) && !(c >= '0' && c <= '9') &&
             (i == 0 || (!is_ident(code[i - 1]) && code[i - 1] != '.'))) {
@@ -1635,6 +2708,34 @@ static int compile_code_raw(cstate *cs, const char *code, size_t len, const char
             }
             {
                 int rr = rewrite_func_args(cs, code, chunk, &i, len);
+                if (rr < 0)
+                    return -1;
+                if (rr > 0) {
+                    chunk = i;
+                    continue;
+                }
+            }
+            if (i + 5 <= len && !strncmp(code + i, "array", 5) &&
+                (i + 5 >= len || !is_ident(code[i + 5]))) {
+                int rr = rewrite_array_literal(cs, code, chunk, &i, len, 1);
+                if (rr < 0)
+                    return -1;
+                if (rr > 0) {
+                    chunk = i;
+                    continue;
+                }
+            }
+            {
+                int rr = rewrite_foreach(cs, code, chunk, &i, len);
+                if (rr < 0)
+                    return -1;
+                if (rr > 0) {
+                    chunk = i;
+                    continue;
+                }
+            }
+            {
+                int rr = rewrite_alt_syntax(cs, code, chunk, &i, len);
                 if (rr < 0)
                     return -1;
                 if (rr > 0) {

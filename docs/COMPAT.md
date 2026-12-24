@@ -16,10 +16,33 @@
 | 常量 `PHP_VERSION` | `JHP_VERSION`、`JHP_BUILD` | |
 | `phpinfo()` | `jhpinfo()` | |
 
-**变量写法**：JHP 的模板体是真正的 JavaScript，所以 PHP 的 `$name` 要写成 `name`
-（`$name` 也是合法标识符，但声明与使用必须一致）。字符串拼接用 `+`，不是 `.`；
-需要 PHP 的「关联数组」字面量 `['k' => 1]` 时写成对象 `{k: 1}`。
-`array(1, 2, 3)` 这种按位置传值的写法可用（返回普通数组），带键的请直接用对象字面量。
+**变量写法**：`$name`、`$arr['k']`、`$arr[] = $v`（追加）、`$a . $b` 拼接、`.=` 追加赋值
+都按 PHP 的意思工作，模板里不需要改写。
+
+`$` 名字就是合法的 JS 标识符，`$x` 与 `x` 是两个不同的变量（`$x = 1` 不会创建 `x`）——
+从 PHP 迁过来的代码整体带 `$`，所以无需翻译；新写的 JS 风格代码则不带 `$`。
+
+**语法对位（0.9.18 起）**
+
+| PHP 语法 | JHP | 说明 |
+| --- | --- | --- |
+| `['k' => 1, 'j' => 2]` / `array('k' => 1)` | 编译成对象字面量 | 纯 `0..n-1` 键编译成数组字面量 |
+| `foreach ($a as $v)` / `foreach ($a as $k => $v)` | 编译成 `for...in` + 逐项取值 | 按值遍历；对象元素仍是引用 |
+| `foreach (...): ... endforeach;` | 同上 | 可跨 `<?js ... js?>` 分块，`endforeach;` 编译成 `}` |
+| `if (...): ... elseif (...): ... else: ... endif;` | `if (...) { } else if (...) { } else { }` | 同样可跨块 |
+| `while (...): ... endwhile;`、`for (...): ... endfor;`、`switch (...): ... endswitch;` | 对应 `{ }` | `case`/`default` 与 JS 一致 |
+| `"$name"`、`"{$a['k']}"`、`"$a[k]"`、`"$o->p"` | 编译成 `字符串 + 变量` 连接 | 单引号不插值；`\$` 保持字面量 |
+| `$a . $b`、`$a .= $b` | `+`、`+=` | 无空格且右侧是标识符的 `.` 视为 JS 成员访问（`$a.length`） |
+| `$a[] = $v` | `($a = $a \|\| []).push($v)`，未定义时自动建数组 | 与 PHP 的自动建索引一致 |
+| `echo (expr), $b;` | `echo((expr), $b)` | `echo(...)` 后不跟逗号时仍是普通函数调用 |
+
+**仍是 JS 的地方**：`->` 属性的成员访问在普通表达式里写成 `.`（在字符串插值里
+`"$o->p"` 会被翻译）；`&&`/`||` 与 `and`/`or` 都可用；`===` 与 `==` 的差别与 JS 相同。
+
+**未初始化变量**：PHP 读未赋值的变量只发 `E_WARNING`/`E_NOTICE` 并当 `null`，
+JS 里读未声明的标识符是 `ReferenceError`。所以模板里请先写 `$sum = 0;` 再累加；
+「安全导航」用 `($x ?? 0)` 也要求 `$x` 已声明。数组元素（`$a['missing']`）照旧返回 `undefined`，
+与 PHP 的 `null` 观感一致。
 
 ## 超全局变量
 
@@ -39,11 +62,11 @@
 
 ## 字符串
 
-`strlen` `substr` `strpos` `stripos` `strrpos` `str_replace` `str_ireplace` `str_repeat`
+`strlen` `substr` `strpos` `stripos` `strrpos` `str_ireplace`
 `str_pad` `str_split` `strstr` `stristr` `strtolower` `strtoupper` `ucfirst` `lcfirst`
 `ucwords` `trim` `ltrim` `rtrim` `explode` `implode`/`join` `nl2br` `htmlspecialchars`
 `html_entity_decode` `strip_tags` `sprintf` `vsprintf` `substr_count` `wordwrap` `sprintf`
-`str_contains` `str_starts_with` `str_ends_with` `sprintf` `chr` `ord` `strrev` `similar_text`
+`sprintf` `chr` `ord` `strrev` `similar_text`
 `soundex` `metaphone`(缺省未实现) `strcmp` `strcasecmp` `strncmp` `levenshtein` `quotemeta`
 `str_word_count`
 
@@ -51,6 +74,10 @@
 一个数组再传入：`var m = []; preg_match('/x(\d+)/', s, m);`。
 
 **差异**：只支持 UTF-8 字节语义的 `strlen`；多字节计数请用 `mb_strlen`（`jhp_mbstring.dll`）。
+
+**改用 JS 写法**（这些名字 JHP 不再提供，语义与内建完全一致）：
+`str_replace`→`s.replaceAll(a, b)`、`str_repeat`→`s.repeat(n)`、
+`str_contains`/`str_starts_with`/`str_ends_with`→`includes`/`startsWith`/`endsWith`。
 
 **转义**：字符串字面量按 **PHP 规则**解释（0.9.17 起），`"/\s+/"` 就是 PHP 里的那个正则，
 不需要写成 `"/\\s+/"`。编译器会把每个 `'…'`/`"…"` 重写成等价的 JS：
@@ -62,8 +89,8 @@
 
 `array_keys` `array_values` `array_merge` `array_slice` `array_splice` `array_search`
 `array_key_exists` `array_key_first` `array_key_last` `array_flip` `array_unique`
-`array_filter` `array_map` `array_reduce` `array_walk` `array_push` `array_pop` `array_shift`
-`array_unshift` `array_sum` `array_product` `array_reverse` `array_combine` `array_fill`
+`array_filter` `array_map` `array_reduce` `array_walk`
+`array_sum` `array_product` `array_reverse` `array_combine` `array_fill`
 `array_pad` `array_chunk` `array_column` `array_splice` `array_product` `array_rand`
 `in_array` `count` `sort` `rsort` `usort` `asort` `arsort` `ksort` `krsort`
 `krsort` `asort` `arsort` `range` `shuffle` `array_rand` `max` `min`
@@ -71,17 +98,37 @@
 
 **差异**：PHP 的「关联数组」在 JHP 里就是普通对象或数组；`sort()` 等原地函数接受数组对象。
 
+**改用 JS 写法**：`array_push`/`array_unshift`→`push`/`unshift`（返回新长度，与 PHP 相同）、
+`array_pop`/`array_shift`→`pop`/`shift`（空数组给 `undefined`，PHP 给 `null`）。
+
 ## 数学与进制
 
-`round` `floor` `ceil` `abs` `pow` `sqrt` `fmod` `pi` `is_nan` `is_finite`
-`max` `min` `rand` `mt_rand` `mt_srand` `decbin` `bindec` `dechex` `hexdec` `decoct`
-`octdec` `base_convert` —— 与 PHP 同名同义（JS 只在 `Math` 上提供，JHP 补成全局函数）。
+**与 JS 完全同义的不提供别名**，直接写 JS 内建（清单：`tools/js-native-map.txt`）：
+
+| PHP | 改成 |
+| --- | --- |
+| `abs` `ceil` `floor` `sqrt` `pow` `exp` `log10` `log2` `log1p` `expm1` | `Math.abs` … `Math.expm1` |
+| `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` | `Math.sin` … `Math.atanh` |
+| `fmod` | `a % b` |
+| `hypot` | `Math.hypot(a, b)` |
+| `pi()` | `Math.PI` |
+| `lcg_value()` | `Math.random()` |
+| `is_nan` `is_finite` `is_infinite` | `Number.isNaN` / `Number.isFinite` / `!Number.isFinite` |
+
+**仍然提供同名函数**（语义与 JS 不同，或 JS 没有）：`round`（HALF_UP + precision + 四种
+取整模式，`Math.round` 对负数是往 +∞ 舍）、`max`/`min`（接受数组）、`rand`/`mt_rand`
+（区间）、`mt_srand`/`mt_getrandmax`、`intdiv`/`fdiv`（除零语义）、`deg2rad`/`rad2deg`、
+`decbin` `bindec` `dechex` `hexdec` `decoct` `octdec` `base_convert`（进制转换）、`log(x, base)`。
 
 ## 类型与判断
 
-`isset` `empty` `is_array` `is_string` `is_int`/`is_integer` `is_float`/`is_double` `is_bool`
-`is_null` `is_object` `is_callable` `is_numeric` `is_scalar` `gettype` `settype`
-`intval` `floatval` `strval` `boolval` —— 同名。
+`isset` `empty` `is_object` `is_callable` `is_numeric` `is_scalar` `is_iterable`
+`gettype` `settype` `intval` `floatval` `strval` `boolval` —— 同名。
+
+**改用 JS 写法**：`is_array`→`Array.isArray(v)`、`is_string`→`typeof v === 'string'`、
+`is_bool`→`typeof v === 'boolean'`、`is_int`/`is_integer`→`Number.isInteger(v)`、
+`is_float`/`is_double`→`typeof v === 'number' && !Number.isInteger(v)`、`is_null`→`v == null`
+（同时覆盖 `undefined`）。
 
 ## JSON / 正则 / URL
 
@@ -89,7 +136,7 @@
 | --- | --- |
 | JSON | `json_encode` `json_decode` `json_last_error`（`JSON_PRETTY_PRINT` 等常量已提供） |
 | 正则 | `preg_match` `preg_match_all` `preg_replace` `preg_replace_callback` `preg_split` `preg_quote` `preg_grep` |
-| URL | `urlencode` `urldecode` `rawurlencode` `rawurldecode` `parse_url` `parse_str` `http_build_query` |
+| URL | `urlencode` `urldecode` `parse_url` `parse_str` `http_build_query`（`rawurlencode`/`rawurldecode` 用 `encodeURIComponent`/`decodeURIComponent`，字符集与 PHP 相同） |
 
 ## 文件系统
 
@@ -102,7 +149,16 @@
 ## 日期与时间
 
 `time` `microtime` `date` `gmdate` `mktime` `gmmktime` `strtotime` `checkdate` `date_default_timezone_set`
-`date_default_timezone_get` —— `date()` 支持 `Y y m n d j H G h g i s A a D l N w z t L U e T` 等格式符。
+`date_default_timezone_get` —— `date()` 支持 `Y y m n d j H G h g i s A a D l N w j S z W o
+t L U e T I O P Z c r u v` 等格式符。
+
+**时区**：`date_default_timezone_set()` 真的生效，`date()`/`mktime()`/`strtotime()`/
+`getdate()` 都按默认时区解释墙钟时间。Windows 上没有 tzdata，所以 JHP 自带一张
+时区表（约 60 个常用区，含 UTC/Etc、欧洲各国、中国/日韩/东南亚、澳新、南北美主要
+城市），对美国/欧盟/澳/新/以色列按现行规则计算夏令时，其余按标准时间偏移。表外的
+标识符会被拒绝（返回 `false`，与 PHP 对未知标识符的行为一致），历史时区变迁
+（如 1991 年以前中国的夏令时、2007 年以前美国的起止日期）不还原。默认时区取
+`date.timezone` ini，未设置时为 `UTC`，与进程所在机器的 TZ 无关。
 
 ## HTTP 与输出头
 
@@ -210,7 +266,7 @@ UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
 
 ## 0.9.17 补充（PHP 行为对拍）
 
-- **`tests/conformance/`**：269 条「同一表达式，PHP 与 JHP 必须同一答案」用例，
+- **`tests/conformance/`**：257 条「同一表达式，PHP 与 JHP 必须同一答案」用例，
   期望值由真 PHP 生成（`tools/gen_conformance.php`），`ctest` 里的 `conformance`
   测试逐条 diff；CI 另跑一次带明细的版本。差异不再是"看起来差不多"。
 - **`json_encode()` 与 PHP 同形**：默认把 `/` 转成 `\/`、非 ASCII 转成 `\uXXXX`，

@@ -19,10 +19,7 @@ strpos_missing	false
 strrpos	7
 strstr	"@example.com"
 strrchr	"/c.txt"
-str_replace	"bbnbnb"
-str_replace_array	"ccc"
 str_ireplace	"zzz"
-str_repeat	"ababab"
 str_pad_left	"005"
 str_pad_both	"--x--"
 strrev	"fedcba"
@@ -51,9 +48,6 @@ chunk_split	"abc-def-g-"
 strtr	"by all"
 substr_count	2
 strpbrk	"s is a test"
-str_contains	true
-str_starts_with	true
-str_ends_with	true
 explode	["a","b","c"]
 explode_limit	["a","b,c"]
 explode_neg	["a","b"]
@@ -106,19 +100,12 @@ range_char	["a","b","c"]
 array_max	9
 array_min	1
 array_rand_len	2
-abs	4
-abs_float	4.5
-ceil	5
-floor	4
 round	3.14
 round_half	3
 round_half_down	2
 intdiv	3
 intdiv_neg	-3
-fmod	1.5
 fdiv	0.25
-pow	1024
-sqrt	4
 decbin	"1010"
 bindec	10
 dechex	"ff"
@@ -126,15 +113,10 @@ hexdec	255
 decoct	"10"
 octdec	8
 base_convert	"11111111"
-pi	3.1416
 log	0
 log_base	3
-exp	1
-sin	0
 deg2rad	3.1416
-hypot	5
 intval_max	9999999999
-is_nan	true
 max_scalar	3
 min_scalar	1
 date_ymd	"2023-11-15"
@@ -148,7 +130,7 @@ strtotime_fixed	1704038400
 cal_days	29
 idate_Y	2023
 getdate_mday	15
-tz_get	"UTC"
+tz_get	"Asia/Shanghai"
 basename	"c.txt"
 basename_suffix	"c"
 dirname	"/a/b"
@@ -169,12 +151,6 @@ gettype_str	"string"
 gettype_arr	"array"
 gettype_null	"NULL"
 gettype_bool	"boolean"
-is_int	true
-is_float	true
-is_string	true
-is_array	true
-is_bool	true
-is_null	true
 is_scalar	true
 serialize_arr	"a:3:{i:0;i:1;i:1;s:1:\"a\";i:2;b:1;}"
 serialize_str	"s:2:\"hi\";"
@@ -222,9 +198,7 @@ base64_encode	"aGVsbG8g5Lit5paH"
 base64_decode	"hello"
 base64_decode_strict	false
 urlencode	"a+b%26c%3Dd"
-rawurlencode	"a%20b%2Fc"
 urldecode	"a b&c"
-rawurldecode	"a/b"
 bin2hex	"e4b8ad"
 hex2bin	"中"
 crypt_md5	"$1$salt$M6xQvx9eSlM4zTu69di5B/"

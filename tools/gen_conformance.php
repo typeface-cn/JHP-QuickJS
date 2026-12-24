@@ -14,7 +14,9 @@
  */
 declare(strict_types=1);
 
-date_default_timezone_set('UTC');
+/* Pinned to a named zone both engines know.  This image ships Etc/UTC as a
+ * copy of Asia/Shanghai, so asking the oracle for "UTC" returns +08:00. */
+date_default_timezone_set('Asia/Shanghai');
 error_reporting(E_ALL);
 ini_set('display_errors', 'stderr');
 
