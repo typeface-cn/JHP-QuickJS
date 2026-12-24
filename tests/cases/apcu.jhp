@@ -29,7 +29,7 @@ ok(apcu_inc("n", 8) === 50, 'inc by');
 ok(apcu_dec("n", 2) === 48, 'dec');
 
 /* arrays and objects are not representable */
-ok(apcu_store("arr", ["a" => 1]) === false, 'store array refused');
+ok(apcu_store("arr", { a: 1 }) === false, 'store array refused');
 ok(apcu_store("obj", new Object()) === false, 'store object refused');
 ok(apcu_fetch("arr") === false, 'array never landed');
 
@@ -45,5 +45,5 @@ var info = apcu_cache_info();
 ok(typeof info === "object" && info !== null, 'cache_info');
 ok(typeof apcu_sma_info() === "object", 'sma_info');
 
-echo "apcu OK\n";
+echo("apcu OK\n");
 js?>

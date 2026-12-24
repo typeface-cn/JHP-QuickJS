@@ -9,7 +9,7 @@
 
 function check(cond, what) {
     if (!cond) {
-        echo "FAIL: " + what + "\n";
+        echo("FAIL: " + what + "\n");
         exit(1);
     }
 }
@@ -18,7 +18,7 @@ check(extension_loaded("mysqli"), "extension_loaded('mysqli')");
 check(function_exists("mysqli_connect"), "function_exists('mysqli_connect')");
 
 if (getenv("JHP_MYSQL_TEST") !== "1") {
-    echo "mysqli OK (module loaded, no server configured)\n";
+    echo("mysqli OK (module loaded, no server configured)\n");
     exit(0);
 }
 
@@ -37,7 +37,7 @@ check(strlen(mysqli_connect_error()) > 0, "mysqli_connect_error() after failure"
 // --- real connection ------------------------------------------------------
 var c = mysqli_connect(host, user, pass, db, port);
 if (c === false) {
-    echo "FAIL: connect: " + mysqli_connect_errno() + " " + mysqli_connect_error() + "\n";
+    echo("FAIL: connect: " + mysqli_connect_errno() + " " + mysqli_connect_error() + "\n");
     exit(1);
 }
 check(c.__type === "mysqli", "connection handle type");
@@ -147,6 +147,6 @@ check(mysqli_close(c) === true, "close");
 var after = mysqli_query(c, "SELECT 1");
 check(after === false, "query on a closed connection fails");
 
-echo "mysqli OK\n";
+echo("mysqli OK\n");
 exit(0);
 js?>

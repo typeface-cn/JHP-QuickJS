@@ -1,15 +1,18 @@
 <?js
-/* str_replace($search, $replace, $subject, &$count): arrays on both sides, an
-   array subject, and the by-ref count - the parts replaceAll() cannot express */
+/* str_replace() is gone: JavaScript already has String.prototype.replaceAll(),
+   and a PHP-shaped wrapper around it would only be a second spelling of the
+   same call.  What used to need str_replace therefore reads like this. */
 var ok = true;
-ok = ok && str_replace("a", "b", "banana") === "bbnbnb";
-ok = ok && str_replace(["a", "n"], ["1", "2"], "banana") === "b12121";
-ok = ok && str_replace("x", "y", "abc") === "abc";
-var cnt = {};
-ok = ok && str_replace("a", "b", "banana", cnt) === "bbnbnb" && cnt.value === 3;
-var arr = str_replace("a", "z", ["aa", "ba"]);
-ok = ok && arr[0] === "zz" && arr[1] === "bz";
-ok = ok && str_replace("", "x", "ab") === "ab";
-ok = ok && str_replace(["a", "b"], "x", "ab") === "xx";     /* one replacement, reused */
-echo ok ? "strfns OK\n" : "strfns FAILED\n";
+ok = ok && "banana".replaceAll("a", "b") === "bbnbnb";
+ok = ok && "abc".replaceAll("x", "y") === "abc";
+ok = ok && "banana".replace(/[an]/g, function (m) { return m === "a" ? "1" : "2"; }) === "b12121";
+ok = ok && ["aa", "ba"].map(function (s) { return s.replaceAll("a", "z"); }).join(",") === "zz,bz";
+ok = ok && "ab".replace(/(?:)/g, "x") === "xaxbx";       /* PHP skips the empty needle, JS does not */
+ok = ok && typeof str_replace === 'undefined';
+/* a constant name passed as a string is accepted where PHP only takes an int */
+ok = ok && mb_convert_case("hello world", "MB_CASE_TITLE") === "Hello World";
+/* the functions that stay are the ones JavaScript has no primitive for */
+ok = ok && str_pad("7", 3, "0", "STR_PAD_LEFT") === "007";
+ok = ok && ucfirst("jhp") === "Jhp" && lcfirst("JHP") === "jHP";
+echo(ok ? "strfns OK\n" : "strfns FAILED\n");
 js?>

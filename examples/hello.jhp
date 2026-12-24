@@ -5,14 +5,14 @@
 <h1><?= "Hello, JHP" ?></h1>
 <?js
 var who = isset($_GET.who) ? $_GET.who : "world";
-echo "<p>Nice to meet you, " + htmlspecialchars(who) + ".</p>";
-echo "<p>Server time: " + date("Y-m-d H:i:s") + "</p>";
+echo("<p>Nice to meet you, " + htmlspecialchars(who) + ".</p>");
+echo("<p>Server time: " + date("Y-m-d H:i:s") + "</p>");
 js?>
 <ul>
 <?js
 var langs = ["JavaScript", "QuickJS", "PHP-style templates"];
 for (var i = 0; i < langs.length; i++) {
-    echo "  <li>" + langs[i] + "</li>\n";
+    echo("  <li>" + langs[i] + "</li>\n");
 }
 js?>
 </ul>

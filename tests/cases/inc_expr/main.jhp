@@ -1,14 +1,14 @@
 <?js
-/* a literal include in expression position is a runtime include: it must
-   output the file and evaluate to something truthy, not splice statements
-   into the middle of an expression */
-$v = include __DIR__ . '/part.jhp';
-echo "assign=" . ($v !== 0 && $v !== false ? "ok" : "fail") . "\n";
+/* composition is a call, so it can sit inside an expression: the included
+   file writes its output and the caller receives the resolved path (truthy).
+   A path that does not exist returns false, never throws. */
+var $v = include_file('part.jhp');
+echo("assign=" + ($v && String($v).indexOf('part.jhp') > 0 ? "ok" : "fail") + "\n");
 
-function load() { return include __DIR__ . '/part.jhp'; }
-$w = load();
-echo "return=" . ($w !== 0 && $w !== false ? "ok" : "fail") . "\n";
+function load() { return include_file('part.jhp'); }
+var $w = load();
+echo("return=" + ($w ? "ok" : "fail") + "\n");
 
-echo (include __DIR__ . '/part.jhp');
-echo "INC-EXPR OK\n";
+echo("miss=" + (include_file('no-such-file.jhp') === false ? "ok" : "fail") + "\n");
+echo("INC-CALL OK\n");
 js?>

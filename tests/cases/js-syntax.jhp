@@ -1,0 +1,90 @@
+<?js
+/*
+ * js-syntax.jhp - the code inside a block is JavaScript, and only JavaScript.
+ * Object/array literals, for..of, template strings, classes; nothing is
+ * translated, so this file is also the proof that the compiler passes code
+ * through untouched.
+ */
+function ok(cond, what) {
+    if (!cond) throw new Error('js-syntax: ' + what);
+}
+
+/* ---- literals -------------------------------------------------------- */
+var $a = { k: 1, j: 2 };
+ok(count($a) === 2 && $a.k === 1 && $a.j === 2, 'object literal');
+var $nested = { rows: [{ id: 1 }, { id: 2 }] };
+ok($nested.rows[1].id === 2, 'nested literals');
+var $list = [10, 20, 30];
+ok(count($list) === 3 && $list[1] === 20, 'list literal');
+ok(Object.keys($a).join(',') === 'k,j', 'key order preserved');
+var $computed = { ['x' + 1]: 'v' };
+ok($computed.x1 === 'v', 'computed key');
+var { k: $kk } = $a;
+ok($kk === 1, 'destructuring');
+
+/* ---- iteration ------------------------------------------------------- */
+var $sum = 0, $seen = '';
+for (const $v of $list) $sum += $v;
+ok($sum === 60, 'for..of over values');
+for (const [$key, $val] of Object.entries($a)) $seen += $key + $val;
+ok($seen === 'k1j2', 'Object.entries gives key and value');
+$seen = '';
+for (const $key in $a) $seen += $key;
+ok($seen === 'kj', 'for..in gives keys');
+$seen = '';
+$list.forEach(function ($v, $i) { $seen += $i + ':' + $v + ' '; });
+ok($seen === '0:10 1:20 2:30 ', 'forEach');
+
+/* ---- control flow ---------------------------------------------------- */
+var $grade = '';
+if ($a.k > 5) { $grade = 'big'; } else if ($a.k > 0) { $grade = 'small'; } else { $grade = 'zero'; }
+ok($grade === 'small', 'if/else if/else with braces');
+var $i = 0, $acc = '';
+while ($i < 3) { $acc += $i; $i++; }
+ok($acc === '012', 'while');
+$acc = '';
+do { $acc += 'x'; $i--; } while ($i > 1);
+ok($acc === 'xx', 'do..while');
+var $r = '';
+switch ($a.k) {
+case 1: $r = 'one'; break;
+default: $r = 'other';
+}
+ok($r === 'one', 'switch');
+ok(($a.k ? 'y' : 'n') === 'y', 'ternary');
+for (var $j = 0, $t = 1; $j < 4; $j++) $t *= 2;
+ok($t === 16, 'classic for loop');
+
+/* ---- strings --------------------------------------------------------- */
+var $name = 'jhp', $num = 42;
+ok(`hi ${$name}` === 'hi jhp', 'template string');
+ok(`n=${$num}.` === 'n=42.', 'template string with punctuation');
+ok(`a${$num}b` === 'a42b', 'template string glued to text');
+ok(`nested ${`inner ${$num}`}` === 'nested inner 42', 'nested template string');
+ok('$name stays literal' === '$name stays literal', 'no interpolation in plain quotes');
+ok("$name stays literal" === '$name stays literal', 'no interpolation in double quotes');
+
+/* ---- functions and classes -------------------------------------------- */
+function twice($x) { return $x * 2; }
+ok(twice(21) === 42, 'function declaration');
+var $arrow = ($x) => $x + 1;
+ok($arrow(1) === 2, 'arrow function');
+class Point {
+    constructor(x, y) { this.x = x; this.y = y; }
+    get sum() { return this.x + this.y; }
+    static origin() { return new Point(0, 0); }
+}
+ok(new Point(1, 2).sum === 3, 'class with getter');
+ok(Point.origin().x === 0, 'static method');
+ok(function_exists('twice'), 'top level function is published');
+ok(typeof $this === 'undefined', '$this is not a keyword');
+
+/* ---- library functions keep their PHP names --------------------------- */
+ok(implode('-', [1, 2, 3]) === '1-2-3', 'implode');
+ok(count([1, 2]) === 2, 'count');
+ok(in_array(2, [1, 2]), 'in_array');
+ok(strtoupper('jhp') === 'JHP', 'strtoupper');
+ok(sprintf('%s/%d', 'v', 7) === 'v/7', 'sprintf');
+
+echo("JS-SYNTAX OK\n");
+js?>

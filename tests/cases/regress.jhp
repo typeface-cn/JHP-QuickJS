@@ -46,11 +46,10 @@ var pp2 = {};
 var ph2 = proc_open("echo open-pipe", { 1: ["pipe", "w"] }, pp2);
 ok = ok && trim(fgets(pp2[1])) === "open-pipe";
 
-/* foreach still works after the temporary-name counter moved into the
-   compiler state */
+/* iteration over an object's entries: no compiler-generated temporaries */
 var sum = 0, keys = "";
-foreach ([10, 20, 30] as k => v) { sum += v; keys += k; }
+for (const [k, v] of Object.entries({0: 10, 1: 20, 2: 30})) { sum += v; keys += k; }
 ok = ok && sum === 60 && keys === "012";
 
-if (ok) echo "regress OK";
-else echo "regress FAILED";
+if (ok) echo("regress OK");
+else echo("regress FAILED");

@@ -334,11 +334,39 @@ static JSValue js_multipart(JSContext *ctx, JSValueConst this_val, int argc, JSV
    [fromFile] is the file that contains the include statement (the compiler
    passes it), so a computed path resolves exactly like a literal one.
    Returns the resolved path on success, 0 when the file is missing. */
+static JSValue js_current_file(JSContext *ctx, JSValueConst this_val, int argc,
+                               JSValueConst *argv)
+{
+    jhp_request *r = req_of(ctx);
+    const char *cur = jhp_request_current_file(r);
+
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    return JS_NewString(ctx, cur ? cur : "");
+}
+
+static JSValue js_current_dir(JSContext *ctx, JSValueConst this_val, int argc,
+                              JSValueConst *argv)
+{
+    jhp_request *r = req_of(ctx);
+    char *dir = jhp_request_current_dir(r);
+    JSValue v;
+
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    v = JS_NewString(ctx, dir ? dir : "");
+    free(dir);
+    return v;
+}
+
 static JSValue js_include(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     jhp_request *r = req_of(ctx);
     const char *path;
     const char *from = NULL;
+    const char *from_js = NULL;
     char *full;
     int ok, once = 0;
     JSValue ret;
@@ -350,18 +378,26 @@ static JSValue js_include(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     if (!path)
         return JS_EXCEPTION;
     if (argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) {
-        from = JS_ToCString(ctx, argv[1]);
-        if (!from) {
+        from_js = JS_ToCString(ctx, argv[1]);
+        if (!from_js) {
             JS_FreeCString(ctx, path);
             return JS_EXCEPTION;
         }
+        from = from_js;
     }
     if (argc > 2)
         once = JS_ToBool(ctx, argv[2]) > 0;
+    if (!from || !*from) {
+        /* no explicit origin: resolve against the file that is executing,
+           so a relative path inside an included file stays relative to it */
+        const char *cur = jhp_request_current_file(r);
+        if (cur && *cur)
+            from = cur;
+    }
     full = jhp_resolve_include(r, path, from);
     JS_FreeCString(ctx, path);
-    if (from)
-        JS_FreeCString(ctx, from);
+    if (from_js)
+        JS_FreeCString(ctx, from_js);
     if (!full)
         return JS_NewInt32(ctx, 0);
     if (once && !jhp_request_mark_included(r, full)) {
@@ -441,6 +477,8 @@ int jhp_install_builtins(JSContext *ctx, jhp_request *r)
     set_fn(ctx, jhp, "contentType", js_content_type, 0);
     set_fn(ctx, jhp, "multipart", js_multipart, 0);
     set_fn(ctx, jhp, "include", js_include, 1);
+    set_fn(ctx, jhp, "currentFile", js_current_file, 0);
+    set_fn(ctx, jhp, "currentDir", js_current_dir, 0);
     set_fn(ctx, jhp, "memory", js_memory, 0);
     set_fn(ctx, jhp, "setTimeLimit", js_set_time_limit, 1);
     set_fn(ctx, jhp, "byteLength", js_byte_length, 1);

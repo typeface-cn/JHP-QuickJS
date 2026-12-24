@@ -1,0 +1,4 @@
+<?js
+/* sees $title and $items from the caller, and adds to $title */
+$title += " " + $items.join(" ").toUpperCase();
+js?>

@@ -17,6 +17,6 @@ ok = ok && date("Y") >= 2020;
 ok = ok && preg_match("/^a.c$/", "abc") === 1;
 ok = ok && str_pad("7", 3, "0", STR_PAD_LEFT) === "007";
 ok = ok && array_key_exists("x", { x: 1 });
-if (!ok) { echo "stdlib FAILED"; exit(1); }
-echo "stdlib OK";
+if (!ok) { echo("stdlib FAILED"); exit(1); }
+echo("stdlib OK");
 js?>

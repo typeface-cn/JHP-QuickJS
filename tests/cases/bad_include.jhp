@@ -1,5 +1,0 @@
-<?js
-/* the compiler quotes this name in its error message: it must not become
-   live markup on the error page */
-include '<img src=x onerror=alert(1)>.jhp';
-js?>

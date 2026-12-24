@@ -1,0 +1,4 @@
+<?js
+var $leaf = "leaf";
+echo("leaf\n");
+js?>

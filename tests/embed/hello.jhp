@@ -3,5 +3,5 @@ var ok = $_SERVER.REQUEST_METHOD === "POST"
       && $_POST.name === "abc"
       && $_SERVER.HTTP_X_EMBED === "1"
       && ini_get("date.timezone") === "Asia/Tokyo";
-echo ok ? "embed OK" : "embed BAD";
+echo(ok ? "embed OK" : "embed BAD");
 js?>

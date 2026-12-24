@@ -54,3 +54,13 @@ is_float = typeof v === 'number' && !Number.isInteger(v)（is_double 同）
 is_null = v == null（同时覆盖 undefined）
 rawurlencode = encodeURIComponent(s)（保留字符集与 PHP 一致：A-Za-z0-9-_.~）
 rawurldecode = decodeURIComponent(s)
+
+# ── 0.10.0：PHP 语法层删掉之后，这一批也改成 JS 自己的写法 ──────────────
+str_replace  = s.replaceAll(a, b)（数组搜索/替换用 map + replaceAll；&$count 用计数循环）
+str_ireplace = s.replace(/a/gi, b)（不区分大小写只靠正则标志）
+compact      = { a: $a, b: $b }（对象字面量，键就是变量名）
+extract      = 解构（const { a, b } = obj）或 Object.assign(globalThis, obj)
+get_defined_vars = 无对应：JS 没有可枚举的符号表，需要时就显式列出对象
+func_get_args = 剩余参数（function f(...$rest)）
+func_num_args = $rest.length
+func_get_arg  = $rest[i]

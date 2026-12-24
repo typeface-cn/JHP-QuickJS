@@ -1,0 +1,6 @@
+<?js
+/* the error page is built from source text, so the "<img ..." that broke the
+   parse must come back escaped -- run with html_errors=1 */
+var $x = 1;
+$foo(<img src=x onerror=alert(1)>);
+js?>

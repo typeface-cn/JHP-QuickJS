@@ -10,5 +10,5 @@ var out = gzuncompress(z);
 if (out !== false && out.length !== big.length) throw new Error('limits: wrong inflate');
 if (gzuncompress(gzcompress('hello world')) !== 'hello world')
     throw new Error('limits: small inflate broken');
-echo out === false ? "limit OK\n" : "limit OK (under cap)\n";
+echo(out === false ? "limit OK\n" : "limit OK (under cap)\n");
 ?>

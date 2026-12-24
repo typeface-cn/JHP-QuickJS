@@ -79,6 +79,9 @@ struct jhp_request {
     int64_t    start_ms;
     int64_t    deadline_ms;
     int        include_depth;
+    char     **tpl_stack;       /* current template per nesting level (include_file) */
+    int        tpl_depth;
+    int        tpl_cap;
     int        in_shutdown;
 
     jhp_file_handle *files;
@@ -179,5 +182,9 @@ JSValue     jhp_throw(JSContext *ctx, const char *fmt, ...);
 int         jhp_js_set(JSContext *ctx, JSValueConst obj, const char *name, JSValue v);
 void        jhp_run_prelude(JSContext *ctx, jhp_request *r);
 int         jhp_run_file(jhp_request *r, const char *path, int is_include);
+/* the file whose template is executing right now (include_file() resolves
+   relative paths against its directory) */
+const char *jhp_request_current_file(const jhp_request *r);
+char       *jhp_request_current_dir(const jhp_request *r);
 
 #endif /* JHP_INTERNAL_H */

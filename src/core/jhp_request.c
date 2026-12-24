@@ -520,7 +520,53 @@ static int eval_source(jhp_request *r, const char *src, size_t len, const char *
     return rc;
 }
 
-int jhp_run_file(jhp_request *r, const char *path, int is_include)
+/* the file stack is what makes include_file("x") inside dir/a.jhp resolve
+   against dir/ - the same rule a compile-time literal include always used */
+static void file_stack_push(jhp_request *r, const char *path)
+{
+    if (!r || !path)
+        return;
+    if (r->tpl_depth == r->tpl_cap) {
+        int ncap = r->tpl_cap ? r->tpl_cap * 2 : 8;
+        char **ns = (char **)realloc(r->tpl_stack, (size_t)ncap * sizeof(char *));
+        if (!ns)
+            return;
+        r->tpl_stack = ns;
+        r->tpl_cap = ncap;
+    }
+    r->tpl_stack[r->tpl_depth] = jhp_xstrdup(path);
+    if (!r->tpl_stack[r->tpl_depth])
+        return;
+    r->tpl_depth++;
+}
+
+static void file_stack_pop(jhp_request *r)
+{
+    if (!r || r->tpl_depth <= 0)
+        return;
+    r->tpl_depth--;
+    free(r->tpl_stack[r->tpl_depth]);
+    r->tpl_stack[r->tpl_depth] = NULL;
+}
+
+const char *jhp_request_current_file(const jhp_request *r)
+{
+    if (!r || r->tpl_depth <= 0)
+        return NULL;
+    return r->tpl_stack[r->tpl_depth - 1];
+}
+
+char *jhp_request_current_dir(const jhp_request *r)
+{
+    const char *cur = jhp_request_current_file(r);
+    if (cur)
+        return jhp_path_dirname(cur);
+    if (r && r->script_dir && *r->script_dir)
+        return jhp_xstrdup(r->script_dir);
+    return NULL;
+}
+
+static int run_file_inner(jhp_request *r, const char *path, int is_include)
 {
     jhp_buf js;
     char err[JHP_ERRBUF];
@@ -565,6 +611,18 @@ int jhp_run_file(jhp_request *r, const char *path, int is_include)
     }
     rc = eval_source(r, js.data ? js.data : "", js.len, path, is_include);
     jhp_buf_free(&js);
+    return rc;
+}
+
+int jhp_run_file(jhp_request *r, const char *path, int is_include)
+{
+    int rc;
+
+    if (!r)
+        return -1;
+    file_stack_push(r, path);
+    rc = run_file_inner(r, path, is_include);
+    file_stack_pop(r);
     return rc;
 }
 
@@ -1020,6 +1078,9 @@ void jhp_request_end(jhp_request *r)
         for (i = 0; i < r->included_count; i++)
             free(r->included[i]);
         free(r->included);
+        for (i = 0; i < r->tpl_depth; i++)
+            free(r->tpl_stack[i]);
+        free(r->tpl_stack);
     }
     free(r);
 }

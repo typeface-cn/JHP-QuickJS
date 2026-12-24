@@ -11,7 +11,7 @@
 
 function check(cond, what) {
     if (!cond) {
-        echo "FAIL: " + what + "\n";
+        echo("FAIL: " + what + "\n");
         exit(1);
     }
 }
@@ -85,7 +85,7 @@ if (mode === "file") {
     check(mail_last_error().indexOf("mail.from") !== -1 || mail_last_error().length > 0,
           "missing sender error message");
 
-    echo "mail OK (file transport)\n";
+    echo("mail OK (file transport)\n");
     exit(0);
 }
 
@@ -123,10 +123,10 @@ if (mode === "smtp") {
         ini_set("mail.smtp_pass", pass);
     }
 
-    echo "mail OK (smtp)\n";
+    echo("mail OK (smtp)\n");
     exit(0);
 }
 
-echo "mail OK (module loaded, no transport configured)\n";
+echo("mail OK (module loaded, no transport configured)\n");
 exit(0);
 js?>

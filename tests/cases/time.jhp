@@ -69,4 +69,4 @@ ok(date_default_timezone_get() === "Asia/Shanghai", 'rejected zone keeps the old
 ok(checkdate(2, 29, 2024) === true && checkdate(2, 29, 2023) === false, 'checkdate');
 ok(checkdate(4, 31, 2024) === false, 'checkdate day range');
 
-echo "TIME OK\n";
+echo("TIME OK\n");

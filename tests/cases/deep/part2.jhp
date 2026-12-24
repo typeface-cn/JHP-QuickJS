@@ -1,2 +1,2 @@
 <?js
-echo "dyn ";
+echo("dyn ");

@@ -1,3 +1,3 @@
 <?js
-echo "from_path\n";
+echo("from_path\n");
 ?>

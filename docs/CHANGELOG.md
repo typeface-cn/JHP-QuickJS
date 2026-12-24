@@ -1,3 +1,59 @@
+## 0.10.0 — 去掉 PHP 语法层（破坏性）
+
+**方向变了**：JHP 不再是“PHP 语法的模板引擎”，而是“**JavaScript 语法 + PHP 功能**”。
+块里的代码一个字节都不改写，PHP 只出现在函数层。
+
+### 编译器
+
+- `src/core/jhp_compile.c` 从 3269 行削到 802 行：删掉 27 个改写函数（`->`、`foreach`、
+  `array()`、替代语法、`echo`、`include` 内联、`compact`/`extract` 魔法、双引号插值、
+  `$a[] =` 追加、魔术常量），只剩“切标签 + 文本转 `__jhp.write()` + 行映射 + 顶层函数名收集”；
+- 编译产物不再包 IIFE：模板单元在全局作用域执行，顶层 `var`/`function` 跨文件可见
+  （`header.jhp` 用调用方 `$title` 这种写法继续可用）；
+- 删掉编译期 include 内联，组合一律走运行期调用；
+- `include` 相关的 `cstate` 字段（`seq`/`included`/`nincluded`/`inc_cap`/`depth`）一并删除。
+
+### 运行时
+
+- 新增当前文件栈：`jhp_run_file()` 进入时 push、退出时 pop；`include_file()` 的相对路径按
+  **正在执行的文件**解析，再退 `include_path`、主脚本目录（嵌套多深都一样）；
+- 新增 `J.currentFile()` / `J.currentDir()`，prelude 暴露 `current_file()` / `current_dir()`；
+- 修复 `js_include` 在“未显式传 from”时把内部字符串当 JS cstring 释放导致的
+  heap-use-after-free（ASan 定位，`-c` + 绝对路径路径必现）。
+
+### 函数库
+
+- 删除 `str_replace()` / `str_ireplace()`：JS 有 `replaceAll()` / 正则；
+- 删除 `compact()` / `extract()` / `get_defined_vars()` / `func_get_args()` / `func_num_args()` /
+  `func_get_arg()` 与它们依赖的编译期魔法（JS 没有可枚举符号表，改用对象字面量、解构、剩余参数）；
+- `include` / `include_once` / `require` / `require_once` 不再导出，改为
+  `include_file()` / `include_file_once()`（`include` 本来就是 JS 保留字）；
+- `mb_convert_case()` 接受常量名字符串（`"MB_CASE_TITLE"`），不再静默降级成大写。
+
+### 测试
+
+- 40 个 `ctest`：`php-syntax.jhp` → `js-syntax.jhp`（JS 字面量/`for…of`/模板字符串/类）、
+  新增 `php-only.jhp`（`->` 必须 lint 失败）、`include_scope`（跨文件全局）、
+  `include_nested`（子目录里再相对包含）、`error_page_escape`（源码里的标记必须转义）；
+- conformance 239 条全部重写为两种语言都合法的表达式（`preg_*` 改单引号避免 `\d` 语义差），
+  删除 4 条依赖 `func_get_*` 的用例；
+- `tools/js-native-map.txt` 增加 8 条映射（`str_replace`/`str_ireplace`/`compact`/`extract`/
+  `get_defined_vars`/`func_get_*`），`php_coverage.py --strict` 回到 **428/428 = 100%**。
+
+### 文档
+
+- README 重写（“是什么/不是什么”按功能层口径重写，附 PHP → JHP 对照表）；
+- `docs/MANUAL.md` 重写为 17 章手册（新增配置全表、函数库分类、错误与行号映射、嵌入与扩展、
+  迁移清单与 FAQ）；
+- 新增 `docs/FUNCTIONS.md`（410 个全局函数索引 + 54 条 JS 内建对照）；
+- `docs/COMPAT.md` 重写为“能力对照 / 写法对照 / 同名异义”三段。
+
+### 升级注意
+
+0.10.0 **不兼容** 0.9.x 的模板：`echo $x;`、`$a->b`、`foreach`、`array()`、`include 'x';`、
+`"$x"`、`__FILE__`、`str_replace()`、`compact()` 全部失效。迁移按 `docs/MANUAL.md` §16 的
+清单走，或查 `docs/COMPAT.md` §2 的对照表。
+
 ## 0.9.26
 
 第三轮全量复查（`src/core` 14 个 C 文件、5 个 SAPI、5 个扩展、`include/`、prelude 3903 行、

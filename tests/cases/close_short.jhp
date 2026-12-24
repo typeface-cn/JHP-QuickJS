@@ -1,0 +1,11 @@
+<?js
+// 两种关闭标签等价：<?js … ?> 与 <?js … js?>，<?js= … ?> 也算。
+var $n = 0;
+?>
+<?= "short-close ok" ?>
+
+<?js for (const $c of "abc") { $n += 1; ?>
+[<?= $c ?>]
+<?js } ?>
+<?js= "n=" + $n ?>
+<?js if ($n === 3) echo("close OK\n"); ?>

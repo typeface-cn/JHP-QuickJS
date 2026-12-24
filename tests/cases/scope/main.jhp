@@ -1,0 +1,8 @@
+<?js
+/* A template unit runs at global scope, so a top level var of any file is
+   visible to the others - the classic header/footer pattern. */
+var $title = "Scope";
+var $items = ["a", "b"];
+include_file('header.jhp');
+echo($title === "Scope A B" ? "SCOPE OK\n" : "scope FAILED: " + $title + "\n");
+js?>

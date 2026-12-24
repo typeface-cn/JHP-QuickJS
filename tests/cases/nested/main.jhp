@@ -1,0 +1,7 @@
+<?js
+/* include_file() resolves against the file that is executing, so inner.jhp
+   finds deep/leaf.jhp under sub/ without knowing where the entry script is */
+echo("entry\n");
+include_file('sub/inner.jhp');
+echo($leaf === "leaf" ? "NESTED OK\n" : "nested FAILED\n");
+js?>

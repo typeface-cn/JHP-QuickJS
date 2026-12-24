@@ -11,5 +11,5 @@ if (hash("sha512", "x") !==
     + "c13626e43dcb38ddb082488927ec904fb42057443983e88585179d50551afe62")
     throw new Error("hash sha512");
 if (is_uploaded_file("/etc/passwd")) throw new Error("is_uploaded_file");
-echo "compat OK\n";
+echo("compat OK\n");
 js?>

@@ -1,0 +1,6 @@
+<?js
+/* PHP-only syntax is not translated any more: the arrow operator is a
+   JavaScript syntax error, which is exactly what jhp -l must report. */
+var $o = { x: 1 };
+echo($o->x);
+js?>

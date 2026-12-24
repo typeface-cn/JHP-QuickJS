@@ -1,4 +1,4 @@
 <?js
-require_once __DIR__ + "/part2.jhp";
-require_once __DIR__ + "/part2.jhp";
-echo "include OK";
+include_file_once(current_dir() + "/part2.jhp");
+include_file_once(current_dir() + "/part2.jhp");
+echo("include OK");

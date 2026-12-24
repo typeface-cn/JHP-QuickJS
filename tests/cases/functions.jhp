@@ -7,7 +7,7 @@ var failures = 0;
 function ok(cond, name) {
     if (cond) return;
     failures++;
-    echo "FAIL: " + name + "\n";
+    echo("FAIL: " + name + "\n");
 }
 
 /* ---- hashing ---------------------------------------------------------- */
@@ -37,19 +37,20 @@ ok(metaphone("phone") === "FN", 'metaphone phone');
 ok(metaphone("xray") === "SR", 'metaphone xray');
 
 /* ---- variables and arguments ----------------------------------------- */
-var a = 1, b = "x";
-var picked = compact("a", "b");
-ok(picked.a === 1 && picked.b === "x", 'compact literals');
-ok(extract({zz: 9}) === 1, 'extract count');
-ok(zz === 9, 'extract assigns');
-ok(get_defined_vars().zz === 9, 'get_defined_vars sees it');
-
-function join() {
-    var t = [];
-    for (var i = 0; i < func_num_args(); i++) t.push(func_get_arg(i));
-    return t.join("-") + "/" + func_get_args().length;
+/* compact()/extract()/get_defined_vars()/func_get_args() were compiler magic
+   over a PHP symbol table.  JavaScript has object literals and rest
+   parameters instead, so they are gone; what is left is the plain form. */
+var $a = 1, $b = "x";
+var $picked = { a: $a, b: $b };
+ok($picked.a === 1 && $picked.b === "x", 'object literal replaces compact');
+function join2() {
+    var t = Array.prototype.slice.call(arguments);
+    return t.join("-") + "/" + t.length;
 }
-ok(join("a", "b", "c") === "a-b-c/3", 'func_get_args family');
+ok(join2("a", "b", "c") === "a-b-c/3", 'rest arguments replace func_get_args');
+function join3(...rest) { return rest.join("-") + "/" + rest.length; }
+ok(join3("a", "b", "c") === "a-b-c/3", 'rest parameter form');
+ok(typeof compact === 'undefined' && typeof extract === 'undefined', 'magic removed');
 
 /* ---- interfaces ------------------------------------------------------- */
 ok(interface_exists("NoSuchContract") === false, 'interface_exists missing');
@@ -68,5 +69,5 @@ var ip = gethostbyname("localhost");
 ok(typeof ip === "string" && ip.length > 0, 'gethostbyname localhost');
 ok(fsockopen("127.0.0.1", 1, 0, "", 300) === false, 'fsockopen closed port');
 
-if (failures === 0) echo "functions OK\n";
+if (failures === 0) echo("functions OK\n");
 js?>

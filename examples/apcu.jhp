@@ -1,6 +1,6 @@
 <?js
 if (!extension_loaded("apcu")) {
-    echo "apcu is not loaded - add 'extension=jhp_apcu' to jhp.ini";
+    echo("apcu is not loaded - add 'extension=jhp_apcu' to jhp.ini");
     exit;
 }
 var key = "hits";
@@ -8,6 +8,6 @@ if (!apcu_exists(key)) {
     apcu_store(key, 0);
 }
 var hits = apcu_inc(key);
-echo "This page has been rendered " + hits + " times since the cache was cleared.\n";
-echo "Cache: " + JSON.stringify(apcu_cache_info()) + "\n";
+echo("This page has been rendered " + hits + " times since the cache was cleared.\n");
+echo("Cache: " + JSON.stringify(apcu_cache_info()) + "\n");
 js?>

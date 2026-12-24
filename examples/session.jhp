@@ -2,5 +2,5 @@
 session_start();
 var visits = isset($_SESSION.visits) ? $_SESSION.visits + 1 : 1;
 $_SESSION.visits = visits;
-echo "This is visit number " + visits + " for session " + session_id() + ".";
+echo("This is visit number " + visits + " for session " + session_id() + ".");
 js?>

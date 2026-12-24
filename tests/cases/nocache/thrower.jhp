@@ -1,4 +1,4 @@
 <?js
-echo "pre\n";
+echo("pre\n");
 throw new Error("deep");
 ?>

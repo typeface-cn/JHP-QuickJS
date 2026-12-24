@@ -19,7 +19,6 @@ strpos_missing	false
 strrpos	7
 strstr	"@example.com"
 strrchr	"/c.txt"
-str_ireplace	"zzz"
 str_pad_left	"005"
 str_pad_both	"--x--"
 strrev	"fedcba"
@@ -163,10 +162,6 @@ call_user_func	"AB"
 call_user_func_array	5
 function_exists_yes	true
 function_exists_no	false
-func_get_args_iife	[1,2]
-func_num_args_iife	3
-func_get_arg_iife	"b"
-func_get_arg_oob	"f"
 is_callable	true
 preg_match	1
 preg_match_all	3
@@ -241,3 +236,4 @@ similar_text	4
 defined_php	true
 constant_eol	"\n"
 ignore_user_abort	0
+str_ireplace-type-insensitive	"zzz"

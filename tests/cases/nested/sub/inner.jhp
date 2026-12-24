@@ -1,0 +1,4 @@
+<?js
+echo("inner\n");
+include_file('deep/leaf.jhp');
+js?>

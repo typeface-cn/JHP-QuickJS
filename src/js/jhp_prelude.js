@@ -197,39 +197,6 @@
         if (i < 0) return false;
         return before ? s.substring(0, i) : s.substring(i);
     }
-    function str_ireplace(search, replace, subject) {
-        var s = String(subject);
-        var re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-        return s.replace(re, String(replace));
-    }
-    /* str_replace($search, $replace, $subject, &$count): all four accept arrays
-       on the search/replace side and subject may be an array of strings */
-    function str_replace(search, replace, subject, count) {
-        var searches = Array.isArray(search) ? search : [search];
-        var repls = Array.isArray(replace) ? replace : [replace];
-        var n = 0;
-        function one(sub) {
-            var s = String(sub), i, pat, rep, out, from, at;
-            for (i = 0; i < searches.length; i++) {
-                pat = String(searches[i]);
-                if (pat === '') continue;          /* PHP skips the empty needle */
-                rep = repls.length === 1 ? String(repls[0]) :
-                      (repls[i] === undefined ? '' : String(repls[i]));
-                out = '';
-                from = 0;
-                while ((at = s.indexOf(pat, from)) >= 0) {
-                    out += s.slice(from, at) + rep;
-                    from = at + pat.length;
-                    n++;
-                }
-                s = out + s.slice(from);
-            }
-            return s;
-        }
-        var res = Array.isArray(subject) ? subject.map(one) : one(subject);
-        if (count && typeof count === 'object') count.value = n;
-        return res;
-    }
     function str_pad(s, len, pad, type) {
         s = String(s); pad = pad === undefined ? ' ' : String(pad);
         if (s.length >= len) return s;
@@ -1690,24 +1657,27 @@
     function get_loaded_extensions() { return Array.isArray(G.__jhp_extensions) ? G.__jhp_extensions.slice() : []; }
     function flush_() { J.flush(); }
 
-    /* runtime include (only used for dynamic paths; literal ones are inlined).
-       [from] is the file holding the include statement, so both forms resolve
-       the same way: including file -> include_path -> main script. */
-    function include_(path, from) {
-        return J.include(String(path), from ? String(from) : '') ? 1 : 0;
+    /* ---- composition -------------------------------------------------
+       A block is JavaScript, so including is a call, not a statement.
+       include_file()/include_file_once() return the resolved path (or false
+       when the file does not exist), and a relative path resolves against
+       the file that is executing right now -> jhp.include_path -> the main
+       script, i.e. the same order for every caller, nested or not.
+       ------------------------------------------------------------------ */
+    function include_file(path) {
+        var full = J.include(String(path), '', 0);
+        return full ? String(full) : false;
     }
-    function include_once_(path, from) {
-        return J.include(String(path), from ? String(from) : '', 1) ? 1 : 0;
+    function include_file_once(path) {
+        var full = J.include(String(path), '', 1);
+        return full ? String(full) : false;
     }
-    function require_(path, from) {
-        var r = include_(path, from);
-        if (!r) throw new Error('require(): failed opening required \'' + path + '\'');
-        return r;
-    }
-    function require_once_(path, from) {
-        var r = include_once_(path, from);
-        if (!r) throw new Error('require(): failed opening required \'' + path + '\'');
-        return r;
+    function current_file() { return J.currentFile ? String(J.currentFile()) : ''; }
+    function current_dir() {
+        var f = current_file();
+        if (!f) return '';
+        var i = Math.max(f.lastIndexOf('/'), f.lastIndexOf('\\'));
+        return i > 0 ? f.substring(0, i) : '.';
     }
 
     /* ------------------------------------------------------------------ */
@@ -1778,15 +1748,6 @@
     /* ------------------------------------------------------------------ */
     /* shutdown: flush buffers, persist sessions                          */
     /* ------------------------------------------------------------------ */
-    /* one registry for both forms: the runtime keys include_once on the
-       resolved path, so "a/inc.jhp" and "./inc.jhp" are the same file */
-    function include_once(path) { return J.include(String(path), '', 1) ? true : false; }
-    function require_once(path) {
-        if (!include_once(path))
-            throw new Error('require_once(): failed opening required \'' + path + '\'');
-        return true;
-    }
-    J.includeOnce = include_once;
 
     var shutdownFns = [];
     function register_shutdown_function(fn) {
@@ -2025,7 +1986,7 @@
         gettype: gettype, intval: intval, floatval: floatval, doubleval: floatval,
         strval: strval, boolval: boolval, settype: settype,
         strlen: strlen, substr: substr, strpos: strpos, stripos: stripos, strrpos: strrpos,
-        strstr: strstr, str_ireplace: str_ireplace, str_replace: str_replace,
+        strstr: strstr,
         str_pad: str_pad, strtolower: strtolower,
         strtoupper: strtoupper, ucfirst: ucfirst, lcfirst: lcfirst, ucwords: ucwords,
         trim: trim, ltrim: ltrim, rtrim: rtrim, chop: rtrim,
@@ -2108,8 +2069,8 @@
         register_shutdown_function: register_shutdown_function,
         set_time_limit: set_time_limit, ignore_user_abort: ignore_user_abort,
         connection_aborted: connection_aborted, hrtime: hrtime, shuffle: shuffle,
-        include: include_, include_once: include_once_,
-        require: require_, require_once: require_once_,
+        include_file: include_file, include_file_once: include_file_once,
+        current_file: current_file, current_dir: current_dir,
         log: log,
         deg2rad: deg2rad,
         rad2deg: rad2deg,
@@ -2224,14 +2185,10 @@
         gethostbyname: gethostbyname, gethostbyaddr: gethostbyaddr, checkdnsrr: checkdnsrr,
         fsockopen: fsockopen, pfsockopen: pfsockopen, stream_get_contents: stream_get_contents,
         get_headers: get_headers, proc_open: proc_open, proc_close: proc_close,
-        get_defined_vars: get_defined_vars, compact: compact, extract: extract,
         interface_exists: interface_exists, jhp_declare_interface: jhp_declare_interface,
         metaphone: metaphone,
-        __jhp_args: __jhp_args, __jhp_nargs: __jhp_nargs, __jhp_arg: __jhp_arg,
         __jhp_key: __jhp_key,
         __jhp_publish: __jhp_publish,
-        func_get_args: func_get_args, func_num_args: func_num_args, func_get_arg: func_get_arg,
-        __jhp_compact: __jhp_compact,
         zlib_encode: zlib_encode, zlib_decode: zlib_decode, gzinflate: gzinflate, gzdeflate: gzdeflate,
         filter_var: filter_var,
         filter_input: filter_input,
@@ -3387,57 +3344,7 @@
     }
     function proc_close(process) { return J.procClose(Number(process)); }
 
-    /* ---- variable handling -------------------------------------------- */
-    /* JHP has no per-frame symbol table reachable from a function, so these
-       work on the global namespace (where plain template code lives) and also
-       accept explicit objects. */
-    function get_defined_vars() {
-        var out = {};
-        for (var k in G) {
-            if (!Object.prototype.hasOwnProperty.call(G, k)) continue;
-            if (k === 'G' || k === 'J' || k === 'api') continue;
-            out[k] = G[k];
-        }
-        return out;
-    }
-    function compact() {
-        var out = {};
-        for (var i = 0; i < arguments.length; i++) {
-            var a = arguments[i];
-            if (a === null || a === undefined) continue;
-            if (typeof a === 'string') {
-                if (Object.prototype.hasOwnProperty.call(G, a)) out[a] = G[a];
-            } else if (typeof a === 'object') {
-                if (Array.isArray(a)) {
-                    for (var j = 0; j < a.length; j++)
-                        if (typeof a[j] === 'string' && Object.prototype.hasOwnProperty.call(G, a[j]))
-                            out[a[j]] = G[a[j]];
-                } else {
-                    for (var k in a)
-                        if (Object.prototype.hasOwnProperty.call(a, k)) out[k] = a[k];
-                }
-            }
-        }
-        return out;
-    }
-    function __jhp_compact(obj) {
-        var out = {};
-        for (var k in obj)
-            if (Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== undefined)
-                out[k] = obj[k];
-        return out;
-    }
-    function extract(src) {
-        if (src === null || typeof src !== 'object') return 0;
-        var n = 0;
-        for (var k in src) {
-            if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
-            G[k] = src[k];
-            n++;
-        }
-        return n;
-    }
-
+    /* ---- function existence -------------------------------------------- */
     /* ---- interfaces (registered abstract contracts) -------------------- */
     var _jhp_interfaces = {};
     function jhp_declare_interface(name) {
@@ -3448,20 +3355,6 @@
         void autoload;
         var k = String(name).toLowerCase();
         return _jhp_interfaces[k] === true || typeof G[String(name)] === 'function';
-    }
-
-    /* ---- argument reflection helpers (rewritten by the compiler) -------- */
-    /* The compiler rewrites calls to these three into the enclosing
-       function's `arguments`, so they only run when referenced indirectly. */
-    function func_get_args() { return []; }
-    function func_num_args() { return 0; }
-    function func_get_arg(i) { void i; return false; }
-    function __jhp_args(a) { return a ? Array.prototype.slice.call(a) : []; }
-    function __jhp_nargs(a) { return a ? a.length : 0; }
-    function __jhp_arg(a, i) {
-        i = Number(i);
-        if (!a || i < 0 || i >= a.length) return false;
-        return a[i];
     }
 
     /* ---- metaphone ----------------------------------------------------- */

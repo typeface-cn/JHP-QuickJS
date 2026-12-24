@@ -1,7 +1,14 @@
 <?js
+/* __FILE__/__DIR__/__LINE__ were compile-time constants of a language JHP no
+   longer speaks.  The runtime answers the same question with calls, and the
+   constants themselves are gone (a plain undefined identifier). */
 var ok = true;
-ok = ok && __FILE__ === __FILE__;
-ok = ok && __DIR__.length > 0;
-ok = ok && __LINE__ === 5;
-echo ok ? "magic OK" : ("magic FAILED line=" + __LINE__);
+ok = ok && current_file().length > 0;
+ok = ok && current_file() === current_file();
+ok = ok && current_dir().length > 0;
+ok = ok && current_file().indexOf(current_dir()) === 0;
+ok = ok && typeof __FILE__ === 'undefined';
+ok = ok && typeof __DIR__ === 'undefined';
+ok = ok && typeof __LINE__ === 'undefined';
+echo(ok ? "magic OK\n" : "magic FAILED\n");
 js?>

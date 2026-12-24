@@ -29,5 +29,5 @@ ok(strtotime('Mar 5 2026 10:00:00') === 1772722800, 'new york month name');
 /* an unsupported string is false, not a host-local guess */
 ok(strtotime('not a date at all') === false, 'garbage');
 
-echo "TZ OK\n";
+echo("TZ OK\n");
 ?>

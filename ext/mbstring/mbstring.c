@@ -414,6 +414,17 @@ static JSValue mb_convert_case(jhp_args *a)
     size_t len = 0, i = 0, o = 0;
     const char *s = jhp_arg_string(a, 0, &len);
     long long mode = jhp_arg_int(a, 1, 0);
+    const char *mode_name = jhp_arg_string(a, 1, NULL);
+
+    /* the constants exist as numbers, but a template that writes the name out
+       of habit ("MB_CASE_TITLE") should not silently become MB_CASE_UPPER */
+    if (mode_name && mode_name != NULL && mode_name[0] &&
+        !(mode_name[0] == '-' || (mode_name[0] >= '0' && mode_name[0] <= '9'))) {
+        if (!strcmp(mode_name, "MB_CASE_UPPER")) mode = 0;
+        else if (!strcmp(mode_name, "MB_CASE_LOWER")) mode = 1;
+        else if (!strcmp(mode_name, "MB_CASE_TITLE")) mode = 2;
+        else if (!strcmp(mode_name, "MB_CASE_FOLD")) mode = 3;
+    }
     char *out;
     JSValue v;
     int prev_letter = 0;

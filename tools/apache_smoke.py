@@ -31,7 +31,7 @@ header("Set-Cookie: jhpa=1; Path=/");
 header("Set-Cookie: jhpb=2; Path=/");
 var q = isset($_GET.q) ? $_GET.q : "";
 var p = isset($_POST.name) ? $_POST.name : "";
-echo "get=" + q + ";post=" + p + ";" + $_SERVER.REQUEST_METHOD;
+echo("get=" + q + ";post=" + p + ";" + $_SERVER.REQUEST_METHOD);
 js?>
 """,
     "status.jhp": """<?js http_response_code(404); header("X-Jhp-Test: nf"); ?>

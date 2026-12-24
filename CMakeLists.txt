@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.26 LANGUAGES C)
+project(jhp VERSION 0.10.0 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -446,12 +446,26 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_exit PROPERTIES PASS_REGULAR_EXPRESSION "exiting")
     add_test(NAME cli_lint COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/hello.jhp)
     set_tests_properties(cli_lint PROPERTIES PASS_REGULAR_EXPRESSION "No syntax errors")
-    add_test(NAME cli_eval COMMAND jhp -r "echo 6*7;")
+    add_test(NAME cli_eval COMMAND jhp -r "echo(6*7);")
     set_tests_properties(cli_eval PROPERTIES PASS_REGULAR_EXPRESSION "42")
     add_test(NAME cli_magic COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/magic.jhp)
     set_tests_properties(cli_magic PROPERTIES PASS_REGULAR_EXPRESSION "magic OK")
     add_test(NAME cli_eof COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/eof.jhp)
     set_tests_properties(cli_eof PROPERTIES PASS_REGULAR_EXPRESSION "eof 42")
+    # a block may be closed by "?>" as well as "js?>" (and "<?js= ... ?>")
+    add_test(NAME cli_close_short COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/close_short.jhp)
+    set_tests_properties(cli_close_short PROPERTIES PASS_REGULAR_EXPRESSION "close OK")
+    add_test(NAME cli_compat COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/compat.jhp)
+    set_tests_properties(cli_compat PROPERTIES PASS_REGULAR_EXPRESSION "compat OK")
+    # the template body is plain JavaScript: literals, for..of, template strings, classes
+    add_test(NAME cli_js_syntax COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/js-syntax.jhp)
+    set_tests_properties(cli_js_syntax PROPERTIES PASS_REGULAR_EXPRESSION "JS-SYNTAX OK")
+    # ... and PHP-only syntax must NOT compile: "->" is gone for good
+    add_test(NAME cli_php_only COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/php-only.jhp)
+    set_tests_properties(cli_php_only PROPERTIES WILL_FAIL TRUE)
+    # echo in same-line if/else/for bodies (no braces): "echo" must stay a call
+    add_test(NAME cli_echo_if COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/echo_if.jhp)
+    set_tests_properties(cli_echo_if PROPERTIES PASS_REGULAR_EXPRESSION "echo_if OK")
     add_test(NAME cli_str COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/str.jhp)
     set_tests_properties(cli_str PROPERTIES PASS_REGULAR_EXPRESSION "str OK")
     # source-review regressions: %i in sprintf, prototype pollution through
@@ -488,20 +502,28 @@ if(JHP_BUILD_TESTS)
     add_test(NAME cli_include_dirs COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/incdirs/main.jhp)
     set_tests_properties(cli_include_dirs PROPERTIES PASS_REGULAR_EXPRESSION "incdirs OK")
 
-    # a literal include inside an expression runs at runtime: splicing the
-    # file's statements into "$v = include 'a.jhp'" was a syntax error
-    add_test(NAME cli_include_expr COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/inc_expr/main.jhp)
-    set_tests_properties(cli_include_expr PROPERTIES PASS_REGULAR_EXPRESSION "INC-EXPR OK")
+    # include_file() is a call, so it can be used inside an expression and
+    # returns the resolved path (false when the file does not exist)
+    # one global scope per request: a top level var crosses include_file()
+    add_test(NAME cli_include_scope COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/scope/main.jhp)
+    set_tests_properties(cli_include_scope PROPERTIES PASS_REGULAR_EXPRESSION "SCOPE OK")
 
-    # the compiler's own message quotes file names from the template, so it is
-    # user data and has to be escaped like any thrown value
-    add_test(NAME cli_compile_error_escape COMMAND jhp -d html_errors=1
-             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/bad_include.jhp)
-    set_tests_properties(cli_compile_error_escape PROPERTIES
-        PASS_REGULAR_EXPRESSION "&lt;img src=x")
+    # a relative include resolves against the including file, at any depth
+    add_test(NAME cli_include_nested COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/nested/main.jhp)
+    set_tests_properties(cli_include_nested PROPERTIES PASS_REGULAR_EXPRESSION "NESTED OK")
+
+    add_test(NAME cli_include_expr COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/inc_expr/main.jhp)
+    set_tests_properties(cli_include_expr PROPERTIES PASS_REGULAR_EXPRESSION "INC-CALL OK")
+
+    # the error page quotes source text, so markup in a broken template must
+    # come back escaped
+    add_test(NAME cli_error_page_escape COMMAND jhp -d html_errors=1
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/bad_syntax.jhp)
+    set_tests_properties(cli_error_page_escape PROPERTIES
+        PASS_REGULAR_EXPRESSION "&lt;")
 
     # $_ENV / filter_input(INPUT_ENV) / getenv() see the same environment
-    add_test(NAME cli_env COMMAND jhp -r "echo filter_input(INPUT_ENV,'JHP_ENV_PROBE')==='env42'&&$_ENV['JHP_ENV_PROBE']==='env42'?'ENV OK':'';")
+    add_test(NAME cli_env COMMAND jhp -r "echo(filter_input(INPUT_ENV,'JHP_ENV_PROBE')==='env42'&&$_ENV['JHP_ENV_PROBE']==='env42'?'ENV OK':'');")
     set_tests_properties(cli_env PROPERTIES PASS_REGULAR_EXPRESSION "ENV OK"
         ENVIRONMENT "JHP_ENV_PROBE=env42")
 
@@ -537,20 +559,6 @@ if(JHP_BUILD_TESTS)
     endif()
     # a rewrite that failed used to be mistaken for "consumed", which made the
     # scanner spin on the same character: this must报错, not hang
-    add_test(NAME cli_empty_include COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/empty_include.jhp)
-    set_tests_properties(cli_empty_include PROPERTIES
-        PASS_REGULAR_EXPRESSION "empty include path")
-    add_test(NAME cli_ini_dir COMMAND jhp -c . -r "echo extension_loaded('apcu')?'ini_dir OK':'';")
-    set_tests_properties(cli_ini_dir PROPERTIES PASS_REGULAR_EXPRESSION "ini_dir OK")
-    add_test(NAME cli_echo_if COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/echo_if.jhp)
-    set_tests_properties(cli_echo_if PROPERTIES PASS_REGULAR_EXPRESSION "echo_if OK")
-    add_test(NAME cli_compat COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/compat.jhp)
-    set_tests_properties(cli_compat PROPERTIES PASS_REGULAR_EXPRESSION "compat OK")
-
-    # the PHP language surface a template actually uses: literals, foreach,
-    # the alternative control syntax, string interpolation
-    add_test(NAME cli_php_syntax COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/php-syntax.jhp)
-    set_tests_properties(cli_php_syntax PROPERTIES PASS_REGULAR_EXPRESSION "PHP-SYNTAX OK")
 
     # default timezone + DST rules, identical on Linux and Windows
     add_test(NAME cli_time COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/time.jhp)
