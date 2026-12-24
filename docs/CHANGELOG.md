@@ -1,5 +1,16 @@
 # 变更记录
 
+## 0.9.16
+
+消掉 Windows 上唯一一条编译告警
+- `src/core/jhp_std_net.c` 自己 `#define WIN32_LEAN_AND_MEAN`，而 CMake 已经给
+  所有目标加了这个宏，MSVC 于是报 `warning C4005: 'WIN32_LEAN_AND_MEAN':
+  macro redefinition`（0.9.15 的 Actions 日志里唯一的告警）。现在改成
+  `#ifndef` 保护，MSVC 侧恢复零告警。
+- 0.9.15 的 CI 其余全绿：QuickJS 0.19.0、ctest 20/20（含新增 `cli_functions`）、
+  覆盖率 `--strict` 428/428、GUI/FastCGI/Apache 三项冒烟全过、
+  `jhp-0.9.15-win64.zip` 771,275 字节内容齐全。
+
 ## 0.9.15
 
 对齐 PHP 手册函数清单 100%（428/428），并补上哈希、压缩、网络、进程四块底层能力

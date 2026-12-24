@@ -21,7 +21,7 @@ python3 tools/php_coverage.py --missing  # 只列缺口，方便照着补
 python3 tools/php_coverage.py --strict   # 有缺口就退出码 1（可接进 CI）
 ```
 
-## 当前结果（0.9.15）
+## 当前结果（0.9.16）
 
 ```
 字符串           67/67  100.0%
