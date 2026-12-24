@@ -261,6 +261,7 @@ typedef struct {
     char       **included;      /* files already pulled in by *_once */
     int          nincluded;
     int          inc_cap;
+    int          seq;           /* unique ids for foreach/loop temporaries */
 } cstate;
 
 static void emit(cstate *cs, const char *s, size_t len)
@@ -2159,7 +2160,6 @@ static int rewrite_array_literal(cstate *cs, const char *code, size_t chunk, siz
 /* foreach ($expr as [$k =>] $v) { body }   /   ... ) : body endforeach; */
 static int rewrite_foreach(cstate *cs, const char *code, size_t chunk, size_t *pi, size_t len)
 {
-    static int seq;
     size_t i = *pi, j, close, k, aspos = 0, arrow = 0, vs, ve, m, n;
     int depth = 0, num;
 
@@ -2227,7 +2227,7 @@ static int rewrite_foreach(cstate *cs, const char *code, size_t chunk, size_t *p
     if (i > chunk)
         emit(cs, code + chunk, i - chunk);
 
-    num = ++seq;
+    num = ++cs->seq;
     {
         char nb[16];
         snprintf(nb, sizeof nb, "%d", num);

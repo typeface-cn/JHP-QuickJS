@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#ifndef _WIN32
+#  include <sys/stat.h>        /* chmod() for owner-only upload temp files */
+#endif
 
 static jhp_request *req_of(JSContext *ctx)
 {
@@ -130,6 +133,11 @@ static char *save_upload(jhp_request *r, const char *data, size_t len, const cha
     (void)orig_name;
     if (jhp_write_file(name, data, len) != 0)
         return NULL;
+#ifndef _WIN32
+    /* fopen() would leave the body world-readable under a 022 umask; PHP's
+       upload temp files are owner-only */
+    (void)chmod(name, 0600);
+#endif
     jhp_request_note_upload(r, name);
     return jhp_xstrdup(name);
 }

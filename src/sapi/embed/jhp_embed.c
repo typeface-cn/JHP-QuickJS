@@ -391,10 +391,9 @@ int jhp_engine_ready(jhp_engine *engine)
 
 const char *jhp_engine_version(void)
 {
-    static char buf[64];
-    if (!buf[0])
-        snprintf(buf, sizeof(buf), "JHP " JHP_VERSION " (QuickJS)");
-    return buf;
+    /* a literal, so concurrent callers (one per worker thread) share a
+       read-only string instead of racing on a lazily filled buffer */
+    return "JHP " JHP_VERSION " (QuickJS)";
 }
 
 void jhp_engine_free(jhp_engine *engine)

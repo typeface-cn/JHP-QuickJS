@@ -1,3 +1,42 @@
+## 0.9.24
+
+全量复查：清掉 PHP 宿主残留，修掉一批实测出来的问题。
+
+- **PHP 宿主彻底移除。** 0.9.22 那条“用 `php8ts.dll` 当扩展宿主”的路子不再保留：
+  `include/jhp_phphost.h`、`src/compat/jhp_phphost.c`、`src/core/jhp_std_phphost.c`、
+  `docs/PHP-HOST.md`、`tests/cases/phphost*.jhp`、`tools/phphost_smoke.py` 全部删除。
+  构建、CLI 参数和 ini 键在更早的版本里就已经不再接它，树里只剩这堆没人编译的死代码
+  和一份还在描述它的文档，正好一起清掉。标准库只由 JHP 自己实现，缺什么就在 JHP 里
+  补——0.9.22 的 mysqli、0.9.23 的 mail 已经证明这条路走得通，不需要把 PHP 的 ABI
+  拉进同一个进程。
+- 修：`report_exception()` 把异常消息原样拼进错误页，`throw "<script>..."` 会变成活的
+  标记；现在 `html_errors=1` 转义 `& < > " '` 并把换行写成 `<br />`，`html_errors=0`
+  输出 PHP 那样的纯文本 `Fatal error:` 行（不再夹 `<b>`）。
+- 修：请求结束时一律 `fclose()`，`popen()` 出来的流因此不走 `pclose()`——POSIX 上留下
+  僵尸子进程，Windows 上是未定义行为；现在按句柄 `kind` 分开关闭。
+- 修：`?__proto__[x]=1` 会顺着原型链写进 `Object.prototype`（原型污染）。
+  `assignNested()` 和 `$_REQUEST` 合并改用 `dictSet()`，这类键按 PHP 语义当普通键存。
+- 修：`sprintf('%i', 5)` 输出字面量 `%i`（转换正则漏了 `i`）。
+- 修：`sha512()` 每次调用泄漏一份 JS 字符串；`checkdnsrr()` 在类型为 `A`/`AAAA`/`ANY`
+  时泄漏一份，且 `JS_ToCString()` 失败时会 `strcmp(NULL, ...)` 崩掉。
+- 修：`httpFetch()` 跟随重定向后把 `malloc()` 来的 URL 交给 `JS_FreeCString()`；只有
+  QuickJS 用 libc 分配器时才侥幸不炸，现在按来源分别 `free()` / `JS_FreeCString()`。
+- 修：`foreach` 改写用的临时变量序号是函数内 `static`，多线程 SAPI 下是数据竞争；
+  改成编译状态里的计数器。
+- 修：multipart 上传的临时文件按 umask 落成 0644，改成 0600（与 PHP 一致）；
+  会话文件同理，`session_write_close()` 写完顺手 `chmod 0600`。
+- 修：`proc_close()` 返回的是 `pclose()` 的原始 wait status，`exit 3` 变成 768（PHP 是
+  3）；改成 `WEXITSTATUS()`/`128+WTERMSIG()` 解码，与 `exec()`/`system()` 一致。
+- 修：`jhp_engine_version()` 用惰性填充的 `static char[64]`，多线程嵌入时是数据竞争；
+  版本串是编译期常量，直接返回字面量。
+- 修：`array_slice($a, 1, -1)` 返回空数组（负长度被当成 `slice(1, 0)`），`array_splice()`
+  的负长度同理；`array_column()` 丢掉 `index_key` 参数，并且把值为 `0`/`""` 的行当成
+  不存在过滤掉。
+- 修：`throw "字符串"` 被报成 `undefined: undefined`——`take_prop_string()` 把不存在的
+  `message`/`name` 属性转成了字符串 `"undefined"`，取不到属性时应当返回 NULL。
+- 已知未改：`jhp.template.cache=0` 时，错误信息里的行号只能给出生成后的行号——段表
+  挂在缓存条目上，缓存关掉就没有反查表。
+
 ## 0.9.23
 
 `ext/jhp_mail.dll` — `mail()` on top of a self-contained SMTP client.

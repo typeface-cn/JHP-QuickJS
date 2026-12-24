@@ -1113,11 +1113,15 @@ static JSValue js_sha512(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     sha512_ctx c;
 
     (void)this_val;
-    if (argc < 1 || !(s = cstr_arg(ctx, argc, argv, 0, &len)))
+    if (argc < 1)
         return JS_NewString(ctx, "");
+    s = JS_ToCStringLen(ctx, &len, argv[0]);
+    if (!s)
+        return JS_EXCEPTION;
     sha512_init(&c);
     sha512_update(&c, (const unsigned char *)s, len);
     sha512_final(&c, digest);
+    JS_FreeCString(ctx, s);
     to_hex(digest, sizeof(digest), hex);
     return JS_NewString(ctx, hex);
 }

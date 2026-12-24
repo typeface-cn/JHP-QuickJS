@@ -370,7 +370,7 @@
     function sprintf(fmt) {
         var args = Array.prototype.slice.call(arguments, 1);
         var ai = 0;
-        return String(fmt).replace(/%(\d+\$)?([-+ 0]*)(\d+)?(?:\.(\d+))?([bcdeEfFgGosuxX%])/g,
+        return String(fmt).replace(/%(\d+\$)?([-+ 0]*)(\d+)?(?:\.(\d+))?([bcdeEfFgGiosuxX%])/g,
             function (m, pos, flags, width, prec, spec) {
                 if (spec === '%') return '%';
                 var v;
@@ -535,11 +535,20 @@
         return acc;
     }
     function array_slice(arr, offset, len, preserve) {
-        if (offset < 0) offset = Math.max(0, arr.length + offset);
-        var r = arr.slice(offset, len === undefined || len === null ? undefined : offset + len);
-        if (preserve && !Array.isArray(arr)) {
-            var o = {}, keys = Object.keys(arr).slice(offset);
-            keys.forEach(function (k, i) { if (i < r.length) o[k] = r[i]; });
+        var isArr = Array.isArray(arr);
+        var src = isArr ? arr : Object.keys(arr).map(function (k) { return arr[k]; });
+        var n = src.length, end;
+        if (offset < 0) offset = Math.max(0, n + offset);
+        else if (offset > n) offset = n;
+        /* PHP: a negative length stops that many elements before the end,
+           which is not what slice(offset, offset + len) does */
+        if (len === undefined || len === null) end = n;
+        else if (len < 0) end = Math.max(offset, n + len);
+        else end = Math.min(n, offset + len);
+        var r = src.slice(offset, end);
+        if (preserve && !isArr) {
+            var o = {}, keys = Object.keys(arr).slice(offset), i;
+            for (i = 0; i < r.length; i++) o[keys[i]] = r[i];
             return o;
         }
         return r;
@@ -620,8 +629,25 @@
         for (var i = 0; i < arr.length; i += size) r.push(arr.slice(i, i + size));
         return r;
     }
-    function array_column(rows, col) {
-        return rows.map(function (r) { return r && r[col]; });
+    function array_column(rows, col, idx) {
+        /* PHP: missing keys come back as null, falsy values stay, and a third
+           argument keys the result by that column */
+        var list = [], map = {}, i, r, v, k;
+        rows = rows || [];
+        for (i = 0; i < rows.length; i++) {
+            r = rows[i];
+            if (r === null || r === undefined) continue;
+            v = (col === null || col === undefined) ? r : r[col];
+            if (v === undefined) v = null;
+            if (idx === null || idx === undefined) {
+                list.push(v);
+            } else {
+                k = r[idx];
+                if (k === undefined) k = null;
+                map[k] = v;
+            }
+        }
+        return (idx === null || idx === undefined) ? list : map;
     }
     function sort(arr) {
         if (Array.isArray(arr)) arr.sort(function (a, b) { return a > b ? 1 : a < b ? -1 : 0; });
@@ -848,37 +874,64 @@
         return r;
     }
 
+    /* $_GET/$_POST keys come straight from the request line, so a key such as
+       "__proto__[x]" has to land in the array like PHP would, not walk up the
+       prototype chain and poison Object.prototype */
+    /* a plain object literal cannot hold "__proto__" as data (it sets the
+       prototype instead), so the names live in an array */
+    var MAGIC_KEYS = ['__proto__', 'constructor', 'prototype'];
+    function isMagicKey(k) { return MAGIC_KEYS.indexOf(String(k)) >= 0; }
+    function dictSet(obj, k, v) {
+        if (isMagicKey(k))
+            Object.defineProperty(obj, k, { value: v, writable: true, enumerable: true, configurable: true });
+        else
+            obj[k] = v;
+        return v;
+    }
+    /* reading a nested name must not fall through to Object.prototype: "__proto__"
+       has to behave like an ordinary key, or "?a[__proto__][x]=1" rewrites the
+       prototype of every object in the request (and every for-in loop then
+       iterates the injected property) */
+    function dictGet(obj, k) {
+        if (isMagicKey(k) && !Object.prototype.hasOwnProperty.call(obj, k))
+            return undefined;
+        return obj[k];
+    }
     /* build $_GET / $_POST from "a[b][]=1" style keys */
     function assignNested(root, key, value) {
         var m = String(key).match(/^([^\[]*)((?:\[[^\]]*\])*)$/);
-        if (!m || !m[2]) { root[key] = value; return; }
+        if (!m || !m[2]) { dictSet(root, String(key), value); return; }
         var segs = [], re = /\[([^\]]*)\]/g, t;
         while ((t = re.exec(m[2])) !== null) segs.push(t[1]);
         var holder = root, name = m[1];
         for (var i = 0; i < segs.length; i++) {
             var seg = segs[i], last = (i === segs.length - 1);
             var idx = /^\d+$/.test(seg) ? Number(seg) : -1;
+            var cur = dictGet(holder, name);
             if (seg === '') {
-                if (!Array.isArray(holder[name])) holder[name] = [];
-                if (last) { holder[name].push(value); return; }
-                holder = holder[name];
-                name = holder.length;
-                holder[name] = {};
+                if (!Array.isArray(cur)) { cur = []; dictSet(holder, name, cur); }
+                if (last) { cur.push(value); return; }
+                holder = cur;
+                name = cur.length;
+                dictSet(holder, name, {});
             } else if (idx >= 0) {
-                if (!Array.isArray(holder[name])) holder[name] = [];
-                if (last) { holder[name][idx] = value; return; }
-                holder = holder[name];
+                if (!Array.isArray(cur)) { cur = []; dictSet(holder, name, cur); }
+                if (last) { cur[idx] = value; return; }
+                holder = cur;
                 name = idx;
-                if (typeof holder[name] !== 'object' || holder[name] === null) holder[name] = {};
+                var nxt = dictGet(holder, name);
+                if (typeof nxt !== 'object' || nxt === null) dictSet(holder, name, {});
             } else {
-                if (typeof holder[name] !== 'object' || holder[name] === null ||
-                    Array.isArray(holder[name])) holder[name] = {};
-                if (last) { holder[name][seg] = value; return; }
-                holder = holder[name];
+                if (typeof cur !== 'object' || cur === null || Array.isArray(cur)) {
+                    cur = {};
+                    dictSet(holder, name, cur);
+                }
+                if (last) { dictSet(cur, seg, value); return; }
+                holder = cur;
                 name = seg;
             }
         }
-        holder[name] = value;
+        dictSet(holder, name, value);
     }
     function parse_str(str) {
         var o = {};
@@ -1434,7 +1487,11 @@
     }
     function session_write_close() {
         if (!sessData || !sessId) return true;
-        try { J.writeFile(sessionFile(sessId), JSON.stringify(sessData)); } catch (e) { }
+        try {
+            J.writeFile(sessionFile(sessId), JSON.stringify(sessData));
+            /* a session file is private data: fopen() would leave it 0644 */
+            if (J.chmod) J.chmod(sessionFile(sessId), 384);   /* 0600 */
+        } catch (e) { }
         sessDirty = false;
         return true;
     }
@@ -1616,16 +1673,18 @@
         G.$_FILES = files;
         G.$_COOKIE = G.$_COOKIE || {};
         Object.keys(G.$_COOKIE).forEach(function (k) {
-            var v = G.$_COOKIE[k];
+            var v = dictGet(G.$_COOKIE, k);
             if (typeof v === 'string') {
-                try { G.$_COOKIE[k] = decodeURIComponent(v.replace(/\+/g, ' ')); } catch (e) { /* keep */ }
+                try { dictSet(G.$_COOKIE, k, decodeURIComponent(v.replace(/\+/g, ' '))); } catch (e) { /* keep */ }
             }
         });
         G.$_SESSION = {};
         var req = {};
-        Object.keys(get).forEach(function (k) { req[k] = get[k]; });
-        Object.keys(post).forEach(function (k) { req[k] = post[k]; });
-        Object.keys(G.$_COOKIE).forEach(function (k) { if (!(k in req)) req[k] = G.$_COOKIE[k]; });
+        Object.keys(get).forEach(function (k) { dictSet(req, k, get[k]); });
+        Object.keys(post).forEach(function (k) { dictSet(req, k, post[k]); });
+        Object.keys(G.$_COOKIE).forEach(function (k) {
+            if (!Object.prototype.hasOwnProperty.call(req, k)) dictSet(req, k, G.$_COOKIE[k]);
+        });
         G.$_REQUEST = req;
 
         var auto = String(J.ini('jhp.session.auto_start') || '').toLowerCase();
@@ -3622,7 +3681,8 @@
     function array_splice(a, offset, len, replacement) {
         offset = offset || 0;
         if (offset < 0) offset = Math.max(0, a.length + offset);
-        if (len === undefined) len = a.length - offset;
+        if (len === undefined || len === null) len = a.length - offset;
+        else if (len < 0) len = Math.max(0, a.length - offset + len);
         var removed = a.splice.apply(a, [offset, len].concat(replacement === undefined ? [] : [].concat(replacement)));
         return removed;
     }

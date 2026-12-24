@@ -6,6 +6,7 @@
 #ifdef _WIN32
 #  include <direct.h>          /* _getcwd/_chdir; MSVC has no getcwd() */
 #  define JHP_GETCWD _getcwd
+#  define pclose _pclose      /* popen() streams must be closed with pclose() */
 #else
 #  include <unistd.h>
 #  define JHP_GETCWD getcwd
@@ -346,12 +347,35 @@ static int exc_is_exit(JSContext *ctx, JSValueConst exc, int *code)
     return 0;
 }
 
+/* returns NULL when the property is absent - a thrown string has no "message"
+   property, and stringifying undefined here used to turn every
+   "throw 'boom'" into "undefined: undefined in file" */
 static char *take_prop_string(JSContext *ctx, JSValueConst obj, const char *prop)
 {
     JSValue v = JS_GetPropertyStr(ctx, obj, prop);
-    char *s = jhp_js_to_string(ctx, v, NULL);
+    char *s = (JS_IsUndefined(v) || JS_IsNull(v)) ? NULL : jhp_js_to_string(ctx, v, NULL);
     JS_FreeValue(ctx, v);
     return s;
+}
+
+/* error text is user data too: a thrown string such as "<script>" must not
+   become live markup in the error page */
+static void append_escaped(jhp_buf *out, const char *s, int html)
+{
+    for (; s && *s; s++) {
+        if (html) {
+            switch (*s) {
+            case '&': jhp_buf_appends(out, "&amp;"); continue;
+            case '<': jhp_buf_appends(out, "&lt;"); continue;
+            case '>': jhp_buf_appends(out, "&gt;"); continue;
+            case '"': jhp_buf_appends(out, "&quot;"); continue;
+            case '\'': jhp_buf_appends(out, "&#039;"); continue;
+            case '\n': jhp_buf_appends(out, "<br />\n"); continue;
+            default: break;
+            }
+        }
+        jhp_buf_append(out, s, 1);
+    }
 }
 
 static void report_exception(jhp_request *r, JSValueConst exc, const char *file)
@@ -385,16 +409,18 @@ static void report_exception(jhp_request *r, JSValueConst exc, const char *file)
 
     if (jhp_ini_get_bool("jhp.display_errors", 1)) {
         jhp_buf page;
+        int html = jhp_ini_get_bool("jhp.html_errors", 0);
         jhp_buf_init(&page);
-        if (jhp_ini_get_bool("jhp.html_errors", 0))
+        if (html) {
             jhp_buf_appends(&page, "<br />\n<b>JHP Fatal error</b>: ");
-        else
-            jhp_buf_appends(&page, "\n<b>JHP Fatal error</b>: ");
-        {
-            char *esc = msg;
-            jhp_buf_appends(&page, esc);
+            append_escaped(&page, msg, 1);
+            jhp_buf_appends(&page, "\n");
+        } else {
+            /* plain text: no tags, one trailing newline, like PHP's log-ready form */
+            jhp_buf_appends(&page, "\nFatal error: ");
+            append_escaped(&page, msg, 0);
+            jhp_buf_appends(&page, "\n");
         }
-        jhp_buf_appends(&page, "\n");
         jhp_sapi_write(r, page.data, page.len);
         jhp_buf_free(&page);
     }
@@ -614,7 +640,10 @@ static JSValue parse_cookie_header(JSContext *ctx, const char *cookie)
         eq = strchr(tok, '=');
         if (eq) {
             *eq = '\0';
-            JS_SetPropertyStr(ctx, obj, tok, JS_NewString(ctx, eq + 1));
+            /* a cookie named "__proto__" is an ordinary key in PHP, so define
+               the property instead of running the prototype setter */
+            JS_DefinePropertyValueStr(ctx, obj, tok, JS_NewString(ctx, eq + 1),
+                                      JS_PROP_C_W_E);
         }
         tok = next;
     }
@@ -824,7 +853,13 @@ void jhp_request_end(jhp_request *r)
     free(r->headers);
     for (i = 0; i < r->file_count; i++) {
         if (r->files[i].used && r->files[i].fp) {
-            fclose((FILE *)r->files[i].fp);
+            /* popen() streams must be reaped with pclose(), everything else
+               (fopen, fdopen'ed sockets) with fclose(); mixing the two leaks
+               the child process on POSIX and is undefined on Windows */
+            if (r->files[i].kind == JHP_HANDLE_PROC)
+                pclose((FILE *)r->files[i].fp);
+            else
+                fclose((FILE *)r->files[i].fp);
             r->files[i].fp = NULL;
         }
     }

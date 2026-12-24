@@ -257,8 +257,9 @@ static JSValue js_gethostbyaddr(JSContext *ctx, JSValueConst this_val, int argc,
 static JSValue js_checkdnsrr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     const char *host, *type = "A";
+    const char *type_owned = NULL;
     struct addrinfo hints, *res = NULL;
-    int ok;
+    int ok = 0, is_a;
 
     (void)this_val;
     if (argc < 1)
@@ -266,21 +267,28 @@ static JSValue js_checkdnsrr(JSContext *ctx, JSValueConst this_val, int argc, JS
     host = arg_str(ctx, argv[0], NULL);
     if (!host)
         return JS_EXCEPTION;
-    if (argc >= 2 && JS_IsString(argv[1]))
-        type = JS_ToCString(ctx, argv[1]);
-    else
-        type = "A";
+    if (argc >= 2 && JS_IsString(argv[1])) {
+        type_owned = JS_ToCString(ctx, argv[1]);
+        if (!type_owned) {          /* out of memory or a pending exception */
+            JS_FreeCString(ctx, host);
+            return JS_EXCEPTION;
+        }
+        type = type_owned;
+    }
     /* Only address records can be answered with the resolver API that ships
        with the C runtime; MX/NS/TXT/... report false. */
     if (strcmp(type, "A") != 0 && strcmp(type, "AAAA") != 0 && strcmp(type, "ANY") != 0) {
-        if (type != NULL && strcmp(type, "A") != 0)
-            JS_FreeCString(ctx, type);
+        if (type_owned)
+            JS_FreeCString(ctx, type_owned);
         JS_FreeCString(ctx, host);
         return JS_FALSE;
     }
+    is_a = strcmp(type, "AAAA") == 0 ? 0 : 1;
+    if (type_owned)
+        JS_FreeCString(ctx, type_owned);
     net_init();
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = strcmp(type, "AAAA") == 0 ? AF_INET6 : AF_UNSPEC;
+    hints.ai_family = is_a ? AF_UNSPEC : AF_INET6;
     hints.ai_socktype = SOCK_STREAM;
     ok = getaddrinfo(host, NULL, &hints, &res) == 0;
     if (res)
@@ -579,9 +587,25 @@ static int parse_http_url(const char *url, char **host, int *port, char **path)
     return 0;
 }
 
+/* the current url is either a JS string (released with JS_FreeCString) or one
+   of our own malloc'd redirect targets (released with free); a JS_FreeCString
+   on a malloc'd buffer only works while QuickJS uses the libc allocator, so the
+   two must never be mixed */
+static void http_url_release(JSContext *ctx, const char **url, char **owned)
+{
+    if (*owned) {
+        free(*owned);
+        *owned = NULL;
+    } else if (*url) {
+        JS_FreeCString(ctx, *url);
+    }
+    *url = NULL;
+}
+
 static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     const char *url, *method = "GET", *extra = NULL, *body = NULL;
+    char *url_owned = NULL;
     char *host = NULL, *path = NULL;
     int port = 80, timeout = 10000, hop;
     http_response resp;
@@ -605,7 +629,7 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
 
     for (hop = 0; hop < 5; hop++) {
         if (parse_http_url(url, &host, &port, &path) != 0) {
-            JS_FreeCString(ctx, url);
+            http_url_release(ctx, &url, &url_owned);
             if (method != "GET") JS_FreeCString(ctx, method);
             if (extra) JS_FreeCString(ctx, extra);
             if (body) JS_FreeCString(ctx, body);
@@ -613,7 +637,7 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
         }
         if (http_once(host, port, path, method, extra, body, timeout, &resp) != 0) {
             free(host); free(path);
-            JS_FreeCString(ctx, url);
+            http_url_release(ctx, &url, &url_owned);
             if (method != "GET") JS_FreeCString(ctx, method);
             if (extra) JS_FreeCString(ctx, extra);
             if (body) JS_FreeCString(ctx, body);
@@ -661,7 +685,10 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
                 }
                 if (method != "GET")
                     JS_FreeCString(ctx, method);
-                JS_FreeCString(ctx, url);
+                /* release whatever we were holding (rewritten above into the
+                   matching release call), then take ownership of the target */
+                http_url_release(ctx, &url, &url_owned);
+                url_owned = next;
                 url = next;
                 method = "GET";
                 continue;
@@ -670,7 +697,7 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
         break;
     }
     if (!resp.status && !resp.body) {
-        JS_FreeCString(ctx, url);
+        http_url_release(ctx, &url, &url_owned);
         if (method != "GET") JS_FreeCString(ctx, method);
         if (extra) JS_FreeCString(ctx, extra);
         if (body) JS_FreeCString(ctx, body);
@@ -693,7 +720,7 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
     val = JS_NewStringLen(ctx, resp.body ? resp.body : "", resp.body_len);
     JS_SetPropertyStr(ctx, obj, "body", val);
     http_response_free(&resp);
-    JS_FreeCString(ctx, url);
+    http_url_release(ctx, &url, &url_owned);
     if (method != "GET") JS_FreeCString(ctx, method);
     if (extra) JS_FreeCString(ctx, extra);
     if (body) JS_FreeCString(ctx, body);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.23 LANGUAGES C)
+project(jhp VERSION 0.9.24 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -454,6 +454,16 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_eof PROPERTIES PASS_REGULAR_EXPRESSION "eof 42")
     add_test(NAME cli_str COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/str.jhp)
     set_tests_properties(cli_str PROPERTIES PASS_REGULAR_EXPRESSION "str OK")
+    # source-review regressions: %i in sprintf, prototype pollution through
+    # query-string keys, sha512/checkdnsrr leaks, foreach temporaries
+    add_test(NAME cli_regress COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/regress.jhp)
+    set_tests_properties(cli_regress PROPERTIES PASS_REGULAR_EXPRESSION "regress OK")
+    # the error page is built from user data: with html_errors=1 the message has
+    # to come back escaped
+    add_test(NAME cli_error_escape COMMAND jhp -d html_errors=1
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/error_escape.jhp)
+    set_tests_properties(cli_error_escape PROPERTIES
+        PASS_REGULAR_EXPRESSION "&lt;script&gt;alert")
     add_test(NAME cli_deep_include COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/deep/main.jhp)
     set_tests_properties(cli_deep_include PROPERTIES PASS_REGULAR_EXPRESSION "dyn include OK")
     if(TARGET libjhp)

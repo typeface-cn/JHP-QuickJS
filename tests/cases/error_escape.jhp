@@ -1,0 +1,5 @@
+<?js
+/* the error page is generated from user data: a thrown string must not come
+   back as live markup.  Run with html_errors=1 (see the cli_error_escape test) */
+throw "<script>alert(1)</script>";
+js?>

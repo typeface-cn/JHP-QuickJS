@@ -15,6 +15,8 @@
 #ifdef _WIN32
 #  define popen  _popen
 #  define pclose _pclose
+#else
+#  include <sys/wait.h>     /* WIFEXITED/WEXITSTATUS for proc_close() */
 #endif
 
 static int spec_is_pipe(JSContext *ctx, JSValueConst spec, unsigned idx)
@@ -97,6 +99,16 @@ static JSValue js_proc_close(JSContext *ctx, JSValueConst this_val, int argc, JS
     r->files[idx].fp = NULL;
     r->files[idx].used = 0;
     r->files[idx].kind = JHP_HANDLE_FILE;
+#ifndef _WIN32
+    /* pclose() hands back a wait status, PHP's proc_close() an exit code:
+       "exit 3" has to be 3, not 768 */
+    if (status == -1)
+        status = -1;
+    else if (WIFEXITED(status))
+        status = WEXITSTATUS(status);
+    else if (WIFSIGNALED(status))
+        status = 128 + WTERMSIG(status);
+#endif
     return JS_NewInt32(ctx, status);
 }
 

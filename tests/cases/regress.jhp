@@ -1,0 +1,56 @@
+<?js
+/* regression cases for the 0.9.24 source review; each one used to misbehave */
+var ok = true;
+
+/* sprintf("%i") is the same conversion as %d in PHP; the format regex used to
+   skip it and print a literal "%i" */
+ok = ok && sprintf("%i", 5) === "5";
+ok = ok && sprintf("%i|%d|%05.2f", 7, 7, 3.14159) === "7|7|03.14";
+
+/* a query string must not reach Object.prototype through "a[__proto__][x]";
+   the nested form goes through the same assignNested() as $_GET/$_POST */
+var g = parse_str("__proto__[polluted]=yes&a[b]=1&c[]=2");
+ok = ok && ({}).polluted === undefined;
+ok = ok && Object.prototype.polluted === undefined;
+ok = ok && g.a.b === "1";
+ok = ok && g.c[0] === "2";
+var g2 = parse_str("constructor[prototype][polluted2]=yes");
+ok = ok && ({}).polluted2 === undefined;
+
+/* sha512() must free the argument string it borrowed from the engine */
+ok = ok && sha512("abc").substring(0, 8) === "ddaf35a1";
+ok = ok && sha512("").substring(0, 8) === "cf83e135";
+
+/* checkdnsrr() used to leak its type string and crash when the conversion
+   failed; localhost must answer for A and reject MX */
+ok = ok && checkdnsrr("localhost", "A") === true;
+ok = ok && checkdnsrr("localhost", "MX") === false;
+
+/* array_slice()/array_splice() have to honour negative lengths, array_column()
+   its index_key, and falsy column values must survive */
+ok = ok && JSON.stringify(array_slice([1, 2, 3, 4], 1, -1)) === "[2,3]";
+var spliceSrc = [1, 2, 3, 4, 5];
+ok = ok && JSON.stringify(array_splice(spliceSrc, 1, -1)) === "[2,3,4]";
+ok = ok && JSON.stringify(spliceSrc) === "[1,5]";
+ok = ok && JSON.stringify(array_column([{ id: 1, n: "x" }, { id: 2, n: "y" }], "n", "id")) === '{"1":"x","2":"y"}';
+ok = ok && JSON.stringify(array_column([{ a: 0 }, { a: "" }], "a")) === '[0,""]';
+
+/* proc_close() has to return an exit code, not a raw wait status (768) */
+var pp = {};
+var ph = proc_open("exit 3", {}, pp);
+ok = ok && proc_close(ph) === 3;
+
+/* a request must be able to leave a proc_open() pipe open: the handle is
+   reaped by the request teardown, not left as a zombie */
+var pp2 = {};
+var ph2 = proc_open("echo open-pipe", { 1: ["pipe", "w"] }, pp2);
+ok = ok && trim(fgets(pp2[1])) === "open-pipe";
+
+/* foreach still works after the temporary-name counter moved into the
+   compiler state */
+var sum = 0, keys = "";
+foreach ([10, 20, 30] as k => v) { sum += v; keys += k; }
+ok = ok && sum === 60 && keys === "012";
+
+if (ok) echo "regress OK";
+else echo "regress FAILED";
