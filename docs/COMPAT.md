@@ -195,6 +195,7 @@ t L U e T I O P Z c r u v` 等格式符。
 | `php8apache2_4.dll` | `jhp8apache2_4.dll` |
 | `ext\php_apcu.dll` | `ext\jhp_apcu.dll` |
 | `ext\php_mbstring.dll` | `ext\jhp_mbstring.dll` |
+| `ext\php_mysqli.dll`（+ mysqlnd） | `ext\jhp_mysqli.dll`（自带协议实现，见下） |
 
 ## 魔术常量与 include
 
@@ -218,6 +219,34 @@ t L U e T I O P Z c r u v` 等格式符。
 `strlen()` 返回 **UTF-8 字节数**（和 PHP 一致，二进制安全）；`substr()` / `strpos()` 按
 UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
 
+## 扩展：jhp_mysqli
+
+PHP 的 mysqli 是 libmysqlclient/mysqlnd 的一层壳；JHP 不链接任何 MySQL 库，`ext/mysqli/mysqli.c`
+自己实现握手、认证和 text protocol 结果集，所以行为和能力边界要说清：
+
+| 能用的 | 说明 |
+| --- | --- |
+| 连接与查询 | `mysqli_connect`（含 ini 默认值 `mysqli.default_host` / `default_user` / `default_pw` / `default_port`）、`mysqli_query`、`mysqli_select_db`、`mysqli_ping`、`mysqli_set_charset`、`mysqli_close` |
+| 取值 | `mysqli_fetch_assoc` / `_row` / `_array`（`MYSQLI_ASSOC`=1、`MYSQLI_NUM`=2、`MYSQLI_BOTH`=3）/ `_object`、`mysqli_num_rows`、`mysqli_num_fields`、`mysqli_data_seek`、`mysqli_free_result` |
+| 状态 | `mysqli_error` / `mysqli_errno` / `mysqli_insert_id` / `mysqli_affected_rows` / `mysqli_get_server_info` / `mysqli_get_host_info` / `mysqli_get_client_info` / `mysqli_connect_error` / `mysqli_connect_errno` |
+| 事务 | `mysqli_begin_transaction` / `mysqli_commit` / `mysqli_rollback` / `mysqli_autocommit` |
+| 转义 | `mysqli_real_escape_string`（等价别名 `mysqli_escape_string`，不接收连接外的第二个参数差异） |
+
+- 值是**字符串**，SQL `NULL` 是 `null`：和 PHP mysqli 不开 `MYSQLI_OPT_INT_AND_FLOAT_NATIVE`
+  时一致（`id` 是 `"1"` 而不是 `1`）。句柄是普通对象 `{__type:'mysqli'|'mysqli_result', id}`，
+  最多 16 个连接、64 个结果集同时存在。
+- 认证：`mysql_native_password` 与 `caching_sha2_password` 的快路径都支持；
+  `caching_sha2` 的**全量认证**需要 RSA 公钥或 TLS，JHP 没有 TLS，所以这一步直接报错并提示
+  改用 `mysql_native_password` 账户。MariaDB 与 MySQL 5.7 默认就能连。
+- 错误模型等于 `mysqli_report(MYSQLI_REPORT_OFF)`：失败返回 `false`，错误落在
+  `mysqli_errno()` / `mysqli_error()`（连接阶段是 `mysqli_connect_errno()` / `mysqli_connect_error()`），
+  不抛异常，也没有 `mysqli_report()` 开关。
+- **未实现**：预处理语句与二进制协议（`mysqli_stmt_*`、`mysqli_prepare`）、
+  `mysqli_multi_query` 的多结果集遍历（多余结果会被丢弃以保证连接可继续用）、
+  `mysqli_store_result` / `use_result` 的分离、异步查询、`MYSQLI_OPT_*` 选项、SSL。
+- 对拍：`tests/mysqli_parity.php`（PHP）与 `tests/cases/mysqli_parity.jhp`（JHP）打印同一份
+  27 行报告，`python3 tools/mysqli_smoke.py` 逐字节比较，当前完全一致。
+
 ## 明确未实现
 
 完整清单与"为什么"见 `docs/PHP-COVERAGE.md`（可跑 `python3 tools/php_coverage.py` 复核）。
@@ -233,6 +262,8 @@ UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
 - `flock()`：保留函数名但始终返回 `false`（文件锁未接进运行时）。
 - 引用传递（`&$x`）：JS 没有引用，数组/对象天然共享。
 - `ext\jhp_pdo`、`jhp_curl`、`jhp_gd`、`jhp_openssl` 尚未提供；HTTP 客户端请用宿主能力或在扩展里实现。
+  **0.9.22 起有另一条路**：`--php-host=<官方 PHP 目录>` 直接把 PHP 官方编译的 `php_openssl.dll`、
+  `php_zip.dll` 等当扩展用（官方 `php8ts.dll` 作宿主），见 `docs/PHP-HOST.md`。
 - 输出压缩、OPcache 之类的字节码缓存（模板编译缓存已覆盖大部分收益）。
 
 ## 0.9.13 补充（PHP 手册对位）

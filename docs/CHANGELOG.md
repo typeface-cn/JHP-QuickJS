@@ -1,3 +1,115 @@
+## 0.9.25
+
+`ext/jhp_mysqli.dll` — a MySQL/MariaDB client that speaks the wire protocol itself.
+
+- No libmysqlclient, no mysqlnd: `mysqli.c` implements the handshake, the auth
+  exchange and the text-protocol result set, so the module builds with nothing but
+  the platform sockets library (`ws2_32` on Windows).
+- `mysql_native_password` (SHA-1 scramble) and the fast path of
+  `caching_sha2_password` (SHA-256 scramble) are implemented in the extension, with
+  SHA-1/SHA-256 written out locally because the engine's hash helpers are internal.
+  Full `caching_sha2` authentication needs RSA or TLS, so it fails with an error that
+  says what to do (create the account with `mysql_native_password`); no TLS yet.
+- Surface: `mysqli_connect`, `mysqli_query`/`mysqli_real_query`, the four fetch
+  flavours (`assoc`/`row`/`array`/`object`), `num_rows`, `num_fields`, `data_seek`,
+  `free_result`, `error`/`errno`, `insert_id`, `affected_rows`,
+  `real_escape_string`, `set_charset`, `select_db`, `ping`, `get_server_info`,
+  `get_host_info`, `get_client_info`, `begin_transaction`/`commit`/`rollback`/
+  `autocommit`, `close`, `connect_error`/`connect_errno`.
+- Values come back as strings and SQL `NULL` as `null`, which is what PHP's mysqli
+  does without `MYSQLI_OPT_INT_AND_FLOAT_NATIVE`; `mysqli_free_result()` returns
+  nothing, like the `void` PHP declares.
+- No prepared statements yet (`mysqli_stmt_*`, the binary protocol) — use
+  `mysqli_real_escape_string` + `mysqli_query`, or the OO-free style above.
+- `tests/mysqli_parity.php` and `tests/cases/mysqli_parity.jhp` are twins that print the
+  same 27-line report; `tools/mysqli_smoke.py` runs the JHP case, then diffs the two
+  reports byte for byte when a `php` with mysqli is on PATH.
+- `tests/cases/mysqli.jhp` (ctest `cli_mysqli`) only proves the module loads unless
+  `JHP_MYSQL_TEST=1` is set, so the offline suite stays offline.
+- Windows CI expects `build/bin/ext/jhp_mysqli.dll`; both bundled ini files load it.
+
+## 0.9.24
+
+Extension functions are callable as plain JavaScript functions.
+
+- `bzcompress('hello')` — no envelope, no base64.  Loading an extension installs one
+  global per exported function (existing globals are never shadowed), and the call goes
+  straight into the handler with arguments converted natively.
+- Binary is preserved: non-UTF-8 PHP strings become `Uint8Array`, and
+  `Uint8Array`/`TypedArray`/`ArrayBuffer` arguments are passed as raw bytes.  JS strings
+  cannot carry arbitrary bytes (QuickJS rewrites invalid sequences as U+FFFD), so this
+  is what makes `bzdecompress(bzcompress(s)) === s` exact.
+- Arrays, maps, ints, floats, bools and null convert both ways; resources surface as
+  `{type:'resource', id}`; PHP objects still raise a clear "object model not implemented"
+  error rather than returning a half-populated value.
+- `tools/phpext_smoke.py` now exercises the plain-call syntax and still compares the
+  compressed bytes with the reference PHP CLI (byte-identical).
+- Resource handles round-trip as `{type:'resource', id}`.  Functions that go through
+  PHP's stream layer (`bzopen`) still return `false`, because `php_stream_*` is not
+  implemented — the scalar functions are unaffected.
+- `jhp_phpext_call_zvals()` moves argument ownership into the call frame, so by-ref
+  replacement by an extension can no longer double-free.
+
+## 0.9.23
+
+Direct loading of binary PHP extensions — no PHP runtime involved.
+
+- New Zend ABI layer (`include/jhp_zend_abi.h`, `src/compat/jhp_zend_core.c`,
+  `src/compat/jhp_zend_api.c`): allocator, `zend_string`, zval conversions, HashTable,
+  arrays, output capture, exceptions, ini entries, resources, the complete
+  `zend_parse_parameters` format language and module registration, all exported with
+  `__vectorcall` so MSVC decorates them the way extension binaries expect.
+- `src/compat/jhp_phpext.c` loads `.so`/`.dll` binaries, validates the module entry,
+  and drives calls with a version-adaptive `zend_function_entry` reader (5 fields up to
+  8.3, 7 from 8.4 — the old assumption crashed on a garbage `fname`).
+- `tools/zend_abi_gen.py` generates the export stub file from a measured import union
+  (938 PHP symbols in 8.6.1) and skips libc/third-party names on purpose.
+- JS surface: `php_ext_load`, `php_ext_info`, `php_ext_unload`, `php_ext_call`,
+  `php_ext_call_bytes`; ini keys `jhp.php_ext.dir` / `jhp.php_ext.ext`; CLI flags
+  `--php-ext-dir=` / `--php-ext-load=`.  `php_ext_call` prefers the direct path and only
+  falls back to the `php8ts.dll` host when no loaded extension provides the function.
+- Verified: `bz2` built from php-src 8.3.14 loads in-process and compresses
+  byte-identically to the real CLI (`tools/phpext_smoke.py`); ctest 25/25,
+  conformance 243/243, coverage 428/428.
+- Known limit: extensions needing objects/streams (`openssl`, `mbstring`) still fail to
+  load on unimplemented `executor_globals`/`php_stream_*`.  See `docs/PHP-EXT-DIRECT.md`.
+
+## 0.9.22
+
+**可选：直接用 PHP 官方编译的扩展 DLL。** 官方包 `ext\` 下的 `php_openssl.dll`、`php_zip.dll`
+这类文件不是独立库——它们导入 `php8ts.dll` 的一整套 Zend API（`php_openssl.dll` 一个就 152 个符号）。
+0.9.22 不去重造那套 ABI，而是把**官方 `php8ts.dll` 当扩展宿主**：PHP 自己启动、自己按
+`extension=` 加载自己的扩展、自己执行函数，JHP 只提供一块输出缓冲区。
+
+- 启动序列照 `sapi/embed/php_embed.c`：`php_tsrm_startup()` → `zend_signal_startup()` →
+  `sapi_startup(&mod)` → `mod.ini_entries = ...`（**必须在 sapi_startup 之后**，它会把这项清零）→
+  `php_module_startup()`；每次调用 `php_request_startup()` → `zend_eval_string()` →
+  `php_request_shutdown()`。`sapi_module_struct` 按 `main/SAPI.h` 的字段顺序手抄（8.3→8.6 未变）。
+- `send_headers` 必须提供：`sapi_send_headers()` 只检查它是否为 NULL，缺了就退到
+  `SAPI_HEADER_DO_SEND` 分支再调 `send_header()`（空指针），PHP 输出第一步就崩。
+- 新增 `src/compat/jhp_phphost.c`、`include/jhp_phphost.h`、`src/core/jhp_std_phphost.c`，
+  以及四个 JS 函数：`php_host_info()` / `php_host_start()` / `php_ext_call()` / `php_eval()`。
+- 跨边界走 JSON 信封 + `ub_write` 捕获输出，**完全不需要 zval ABI**。PHP 字符串是字节串而 JSON 是文本，
+  所以值按 `{t:'s'|'n'|'b'|'z'|'a'|'o'}` 打标签，字符串一律 base64；JS 侧默认还原成文本，
+  二进制场景用 `php_ext_call_bytes()`（返回 base64），参数写 `array('b64' => $s)` 交回原始字节。
+- 配置：`jhp.php_host.dir`（含 `php8ts.dll` 的目录，扩展目录取它下面的 `ext\`）、
+  `jhp.php_host.ext`（`openssl,zip` 或 `php_openssl.dll` 都认），或命令行
+  `--php-host=DIR --php-ext=LIST`；没配时宿主完全不启动，行为与 0.9.21 一致。
+- 同名不覆盖：`strlen()` 还是 JHP 的，PHP 的走 `php_ext_call('strlen', ...)`；
+  `phpversion('openssl')` 在宿主启用后向 PHP 问版本。
+- 测试：`tests/cases/phphost.jhp`（ctest `cli_phphost`，无宿主时的行为，任何机器都跑）、
+  `tests/cases/phphost-live.jhp`（真宿主 openssl 加解密往返 + 字节级确定性）、
+  `tools/phphost_smoke.py`（起宿主跑 live 用例，并与 `php.exe` 的输出逐字节对比）。
+- CI：`windows.yaml` 加一步下载官方 `php-8.6.1-Win32-vs18-x64.zip` 并跑上面的冒烟；
+  下载不到时降级为警告，不挡发布。
+- `php_eval()` 把片段包进 `try { ... } catch (Throwable)`，未捕获异常以文本返回；编译不过时抛
+  `php_eval(): PHP code failed to compile`（原来只是一段空字符串）；警告照旧进返回值。
+- 单次调用输出上限 64 MiB，超出后截断并记错误，不让一段 PHP 把 JS 字符串撑爆。
+- Windows 加载前 `SetDllDirectoryA(PHP 目录)` + `LoadLibraryExA(..., LOAD_WITH_ALTERED_SEARCH_PATH)`：
+  否则 `php_openssl.dll` 找不到 PHP 根目录下的 `libcrypto-3-x64.dll`（LoadLibrary 只搜 exe 目录和 PATH）。
+- 本地验证：用 `--enable-embed=shared` 现编的 PHP 8.3.14（`libphp.so` + `bz2.so` + `openssl.so`）
+  跑通 8.3.14 启动、`php_ext_call('bzdecompress', {b64})` 往返、`openssl_encrypt` 字节级一致。
+
 ## 0.9.21
 
 再收一层：**「一个 JS 内建方法就够」的包装也不留了**（对 0.9.20 的 30 个纯别名再补 17 个）：

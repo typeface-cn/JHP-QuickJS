@@ -44,6 +44,15 @@ expose_jhp = Off
 template.cache = On
 compile.check_mtime = On
 
+; PHP extension host (optional): load PHP's own extension binaries by using
+; the official php8ts.dll as the extension host. Point php_host.dir at a
+; directory holding php8ts.dll (a php-8.x-Win32-vsXX-x64.zip unpacked); the
+; extension directory is <php_host.dir>/ext. Leave empty to stay disabled.
+; See docs/PHP-HOST.md.
+php_host.dir =
+; comma separated, "openssl,zip" or "php_openssl.dll" both work
+php_host.ext =
+
 ; sessions
 session.name = "JHPSESSID"
 session.save_path = "sessions"
@@ -63,4 +72,5 @@ apcu.shm_size = "32M"
 ; ---------------------------------------------------------------------------
 extension = jhp_mbstring
 extension = jhp_apcu
+extension = jhp_mysqli
 

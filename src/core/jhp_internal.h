@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "jhp.h"
+#include "jhp_phphost.h"
 #include "jhp_buf.h"
 #include "jhp_table.h"
 #include "jhp_util.h"
@@ -139,6 +140,11 @@ int         jhp_install_proc(JSContext *ctx, jhp_request *r);
 int         jhp_file_slot(jhp_request *r, FILE *f);
 int         jhp_file_slot_kind(jhp_request *r, FILE *f, int kind);
 int         jhp_install_http(JSContext *ctx, jhp_request *r);
+int         jhp_install_phphost(JSContext *ctx);
+int         jhp_install_phpext(JSContext *ctx);
+int         jhp_phpext_boot(void);
+/* optional host for PHP's own extension DLLs (php8ts.dll as extension host) */
+int         jhp_phphost_boot(void);
 
 /* util */
 char       *jhp_js_to_string(JSContext *ctx, JSValueConst v, size_t *len);

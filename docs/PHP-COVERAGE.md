@@ -49,9 +49,18 @@ Session        7/7   100.0%
 压缩             4/4   100.0%
 网络             5/5   100.0%
 TOTAL        428/428 100.0%
-JHP exposes 518 global names
-（其中 47 个不计入：它们用 JS 内建写法，见 tools/js-native-map.txt）
+JHP exposes 559 global names
+（503 个来自 prelude，56 个来自 ext/*/*.c 的扩展函数表；另有 47 个 PHP 名用 JS 内建写法，
+见 tools/js-native-map.txt）
 ```
+
+## 扩展函数也计入
+
+`ext/*/*.c` 里每个扩展函数的 `{ "name", handler, argc }` 行都会被 `php_coverage.py` 收进
+「JHP 暴露的全局名」，因为扩展加载后函数就是普通全局（0.9.24 起可直接当 JS 函数调用）。
+0.9.25 新增的 `ext/mysqli` 带来 30 个 `mysqli_*`；它们不在 `tools/php-functions.txt` 的
+428 个清单里，所以不影响总覆盖率，但确实存在于全局命名空间。扩展能提供的东西
+（`mb_*`、`apcu_*`、`mysqli_*`）都不靠 prelude 复制一份。
 
 ## 行为对拍（conformance）
 

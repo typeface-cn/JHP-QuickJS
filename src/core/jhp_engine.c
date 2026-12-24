@@ -550,6 +550,10 @@ int jhp_startup(const char *ini_path)
     jhp_ini_apply_overrides();
     jhp_compile_cache_init();
     jhp_engine_load_extensions();
+    /* PHP extension host: only if jhp.php_host.dir is set */
+    jhp_phpext_boot();          /* direct php_*.dll loading (optional) */
+    if (jhp_phphost_boot() != 0)
+        jhp_log(JHP_LOG_WARN, "php-host: %s", jhp_phphost_error());
     state_publish(2);
     jhp_log(JHP_LOG_DEBUG, "JHP %s started (%s)", JHP_VERSION, jhp_build_id());
     return 0;

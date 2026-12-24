@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 
 set(JHP_EXT_TARGETS "")
 
-foreach(ext apcu mbstring demo)
+foreach(ext apcu mbstring demo mysqli)
     add_library(jhp_${ext} MODULE ${ext}/${ext}.c)
     target_link_libraries(jhp_${ext} PRIVATE jhp_shared)
     target_include_directories(jhp_${ext} PRIVATE ${CMAKE_SOURCE_DIR}/include)
@@ -29,5 +29,11 @@ foreach(ext apcu mbstring demo)
     endif()
     list(APPEND JHP_EXT_TARGETS jhp_${ext})
 endforeach()
+
+# mysqli speaks the wire protocol itself, so it needs nothing but the sockets
+# library that ships with the platform
+if(WIN32 AND TARGET jhp_mysqli)
+    target_link_libraries(jhp_mysqli PRIVATE ws2_32)
+endif()
 
 message(STATUS "JHP extensions: ${JHP_EXT_TARGETS}")

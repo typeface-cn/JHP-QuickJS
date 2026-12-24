@@ -53,6 +53,9 @@ void jhp_ini_defaults(void)
     jhp_table_set(&g_ini, "jhp.default_mimetype", "text/html");
     jhp_table_set(&g_ini, "jhp.cgi.fix_pathinfo", "1");
     jhp_table_set(&g_ini, "jhp.template.cache", "1");
+    /* optional host for PHP's own extension DLLs (empty = disabled) */
+    jhp_table_set(&g_ini, "jhp.php_host.dir", "");
+    jhp_table_set(&g_ini, "jhp.php_host.ext", "");
     jhp_table_set(&g_ini, "jhp.compile.check_mtime", "1");
     g_ini_ready = 1;
 }

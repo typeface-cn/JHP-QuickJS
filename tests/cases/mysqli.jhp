@@ -1,0 +1,152 @@
+<?js
+// jhp_mysqli smoke test.
+//
+// Without JHP_MYSQL_TEST=1 the script only proves the module is loaded and that
+// the client API is callable, so the regular test suite stays offline.  With
+// JHP_MYSQL_TEST=1 it talks to a real server:
+//
+//   JHP_MYSQL_HOST / JHP_MYSQL_PORT / JHP_MYSQL_USER / JHP_MYSQL_PASS / JHP_MYSQL_DB
+
+function check(cond, what) {
+    if (!cond) {
+        echo "FAIL: " + what + "\n";
+        exit(1);
+    }
+}
+
+check(extension_loaded("mysqli"), "extension_loaded('mysqli')");
+check(function_exists("mysqli_connect"), "function_exists('mysqli_connect')");
+
+if (getenv("JHP_MYSQL_TEST") !== "1") {
+    echo "mysqli OK (module loaded, no server configured)\n";
+    exit(0);
+}
+
+var host = getenv("JHP_MYSQL_HOST") || "127.0.0.1";
+var port = intval(getenv("JHP_MYSQL_PORT") || "3306");
+var user = getenv("JHP_MYSQL_USER") || "jhp";
+var pass = getenv("JHP_MYSQL_PASS") || "jhppass";
+var db   = getenv("JHP_MYSQL_DB") || "jhptest";
+
+// --- connection errors are reported, not thrown ---------------------------
+var bad = mysqli_connect(host, user, "definitely-wrong", db, port);
+check(bad === false, "wrong password returns false");
+check(mysqli_connect_errno() > 0, "mysqli_connect_errno() after failure");
+check(strlen(mysqli_connect_error()) > 0, "mysqli_connect_error() after failure");
+
+// --- real connection ------------------------------------------------------
+var c = mysqli_connect(host, user, pass, db, port);
+if (c === false) {
+    echo "FAIL: connect: " + mysqli_connect_errno() + " " + mysqli_connect_error() + "\n";
+    exit(1);
+}
+check(c.__type === "mysqli", "connection handle type");
+check(mysqli_set_charset(c, "utf8mb4"), "mysqli_set_charset");
+check(mysqli_ping(c), "mysqli_ping");
+check(strlen(mysqli_get_server_info(c)) > 0, "mysqli_get_server_info");
+
+// --- DDL / DML ------------------------------------------------------------
+check(mysqli_query(c, "DROP TABLE IF EXISTS t") === true, "drop");
+check(mysqli_query(c, "CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, " +
+                      "name VARCHAR(64) NOT NULL, note TEXT NULL) ENGINE=InnoDB " +
+                      "DEFAULT CHARSET=utf8mb4") === true, "create");
+check(mysqli_query(c, "INSERT INTO t (name, note) VALUES ('alpha', 'first')") === true,
+      "insert");
+check(mysqli_affected_rows(c) === 1, "affected_rows after insert");
+var id1 = mysqli_insert_id(c);
+check(id1 === 1, "insert_id after first insert");
+
+// --- escaping / unicode ---------------------------------------------------
+var risky = "O'Reilly \\ \"quoted\" \ttab";
+var esc = mysqli_real_escape_string(c, risky);
+check(esc !== risky, "escaping changes the string");
+check(mysqli_query(c, "INSERT INTO t (name, note) VALUES ('" + esc + "', NULL)") === true,
+      "insert escaped");
+var id2 = mysqli_insert_id(c);
+check(id2 === 2, "insert_id after second insert");
+
+var uni = "中文编码 ✓";
+check(mysqli_query(c, "INSERT INTO t (name) VALUES ('" + uni + "')") === true,
+      "insert utf8");
+check(mysqli_affected_rows(c) === 1, "affected_rows after utf8 insert");
+
+// --- SELECT / fetch -------------------------------------------------------
+var r = mysqli_query(c, "SELECT id, name, note FROM t ORDER BY id");
+check(r !== false, "select");
+check(r.__type === "mysqli_result", "result handle type");
+check(mysqli_num_rows(r) === 3, "num_rows");
+check(mysqli_num_fields(r) === 3, "num_fields");
+check(r.num_rows === 3, "result.num_rows");
+
+var row = mysqli_fetch_assoc(r);
+check(row.id === "1", "assoc id is a string");
+check(row.name === "alpha", "assoc name");
+check(row.note === "first", "assoc note");
+
+var row2 = mysqli_fetch_row(r);
+check(Array.isArray(row2), "fetch_row returns an array");
+check(row2[1] === "O'Reilly \\ \"quoted\" \ttab", "escaped round-trip: " + row2[1]);
+check(row2[2] === null, "SQL NULL becomes null");
+
+var row3 = mysqli_fetch_array(r, 2);                 // MYSQLI_NUM
+check(row3[1] === uni, "utf8 round-trip: " + row3[1]);
+
+check(mysqli_fetch_assoc(r) === null, "fetch past the end returns null");
+check(mysqli_data_seek(r, 0), "data_seek(0)");
+var again = mysqli_fetch_object(r);
+check(again.id === "1" && again.name === "alpha", "fetch_object");
+check(mysqli_free_result(r) === null, "free_result returns void");
+
+// --- errors ---------------------------------------------------------------
+check(mysqli_query(c, "SELECT * FROM no_such_table") === false, "bad query returns false");
+check(mysqli_errno(c) === 1146, "errno 1146, got " + mysqli_errno(c));
+check(mysqli_error(c).length > 0, "error text");
+
+// --- transactions ---------------------------------------------------------
+check(mysqli_autocommit(c, false), "autocommit off");
+check(mysqli_query(c, "INSERT INTO t (name) VALUES ('rolled-back')"), "insert in tx");
+check(mysqli_rollback(c), "rollback");
+var r2 = mysqli_query(c, "SELECT COUNT(*) AS n FROM t");
+var cnt = mysqli_fetch_assoc(r2);
+mysqli_free_result(r2);
+check(cnt.n === "3", "rollback removed the row, got " + cnt.n);
+
+check(mysqli_begin_transaction(c), "begin_transaction");
+check(mysqli_query(c, "INSERT INTO t (name) VALUES ('committed')"), "insert in tx 2");
+check(mysqli_commit(c), "commit");
+check(mysqli_autocommit(c, true), "autocommit on");
+r2 = mysqli_query(c, "SELECT COUNT(*) AS n FROM t");
+cnt = mysqli_fetch_assoc(r2);
+mysqli_free_result(r2);
+check(cnt.n === "4", "commit kept the row, got " + cnt.n);
+
+// --- result metadata when nothing matches ---------------------------------
+var empty = mysqli_query(c, "SELECT id FROM t WHERE id < 0");
+check(mysqli_num_rows(empty) === 0, "empty result num_rows");
+check(mysqli_num_fields(empty) === 1, "empty result num_fields");
+check(mysqli_fetch_assoc(empty) === null, "empty result fetch");
+mysqli_free_result(empty);
+
+// --- large-ish payload ----------------------------------------------------
+var blob = "0123456789abcdef".repeat(4096);      // 64 KiB of text
+check(mysqli_query(c, "DROP TABLE IF EXISTS big") === true, "drop big");
+check(mysqli_query(c, "CREATE TABLE big (v LONGTEXT) DEFAULT CHARSET=utf8mb4") === true,
+      "create big");
+check(mysqli_query(c, "INSERT INTO big VALUES ('" + blob + "')") === true, "insert big");
+var rb = mysqli_query(c, "SELECT v FROM big");
+var rowb = mysqli_fetch_assoc(rb);
+check(rowb.v.length === blob.length, "64 KiB round-trip, got " + rowb.v.length);
+check(rowb.v === blob, "64 KiB content");
+mysqli_free_result(rb);
+
+// --- cleanup / close ------------------------------------------------------
+check(mysqli_query(c, "DROP TABLE big"), "drop big again");
+check(mysqli_query(c, "DROP TABLE t"), "drop t");
+check(mysqli_close(c) === true, "close");
+
+var after = mysqli_query(c, "SELECT 1");
+check(after === false, "query on a closed connection fails");
+
+echo "mysqli OK\n";
+exit(0);
+js?>

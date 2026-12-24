@@ -104,7 +104,8 @@ jobs:
             "build/lib/libjhp.lib",
             "build/bin/ext/jhp_apcu.dll",
             "build/bin/ext/jhp_mbstring.dll",
-            "build/bin/ext/jhp_demo.dll")
+            "build/bin/ext/jhp_demo.dll",
+            "build/bin/ext/jhp_mysqli.dll")
           $missing = $need | Where-Object { -not (Test-Path (Join-Path $PWD $_)) }
           if ($missing) { throw ("missing build output: " + ($missing -join ", ")) }
           & (Join-Path $PWD "build/bin/jhp.exe") -v
@@ -159,6 +160,56 @@ jobs:
           if (-not (Test-Path $httpd)) { throw "no httpd.exe under third_party/apache-dist" }
           python tools/apache_smoke.py --httpd $httpd --module build/bin/jhp8apache2_4.dll
           if ($LASTEXITCODE -ne 0) { throw "httpd could not serve the templates through jhp8_module" }
+
+      # JHP can use PHP's own extension binaries (php_openssl.dll ...) by loading
+      # the official php8ts.dll as an extension host.  The official Windows zip
+      # is enough - nothing is compiled - so the gate downloads it and drives a
+      # few real calls.  If the download is unavailable the step degrades to a
+      # warning instead of blocking the release.
+      - name: PHP extension host smoke test (official PHP 8.6 x64 TS)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zipName = "php-8.6.1-Win32-vs18-x64.zip"
+          $url = "https://windows.php.net/downloads/releases/$zipName"
+          $dest = Join-Path $env:RUNNER_TEMP "phpwin"
+          try {
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            $zip = Join-Path $env:RUNNER_TEMP $zipName
+            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 180
+            Expand-Archive -Path $zip -DestinationPath $dest -Force
+          } catch {
+            Write-Warning "official PHP build unavailable: $($_.Exception.Message)"
+            Write-Warning "skipping the PHP extension host smoke test"
+            exit 0
+          }
+          if (-not (Test-Path (Join-Path $dest "php8ts.dll"))) {
+            throw "php8ts.dll missing from $zipName"
+          }
+          python tools/phphost_smoke.py --jhp build/bin/jhp.exe --php-host $dest --ext openssl
+          if ($LASTEXITCODE -ne 0) {
+            throw "JHP could not drive PHP's own extension DLLs"
+          }
+
+      - name: Direct PHP extension DLL load (official PHP 8.6 x64 TS)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $zipName = "php-8.6.1-Win32-vs18-x64.zip"
+          $url = "https://windows.php.net/downloads/releases/$zipName"
+          $dest = Join-Path $env:RUNNER_TEMP "phpwin"
+          if (-not (Test-Path (Join-Path $dest "ext"))) {
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            $zip = Join-Path $env:RUNNER_TEMP $zipName
+            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 180
+            Expand-Archive -Path $zip -DestinationPath $dest -Force
+          }
+          # Official binaries import from php8ts.dll; JHP exports the same ABI from
+          # jhp8ts.dll.  Report the state either way instead of failing the build.
+          python tools/phpext_smoke.py --jhp build/bin/jhp.exe --ext-dir (Join-Path $dest "ext") --ext bz2
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "direct extension load failed on this build (see docs/PHP-EXT-DIRECT.md)"
+          }
 
       - name: Package
         shell: pwsh

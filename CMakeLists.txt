@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.21 LANGUAGES C)
+project(jhp VERSION 0.9.25 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -167,7 +167,15 @@ set(JHP_CORE_SOURCES
     src/core/jhp_std_net.c
     src/core/jhp_std_proc.c
     src/core/jhp_std_http.c
-    src/core/jhp_ext_api.c)
+    src/core/jhp_ext_api.c
+    src/core/jhp_std_phphost.c
+    src/core/jhp_std_phpext.c
+    src/compat/jhp_phphost.c
+    src/compat/jhp_zend_core.c
+    src/compat/jhp_zend_api.c
+    src/compat/jhp_zend_stubs.c
+    src/compat/jhp_phpext.c
+    src/compat/jhp_phpext_js.c)
 
 add_library(jhp_runtime SHARED ${JHP_CORE_SOURCES} ${JHP_PRELUDE_H})
 add_dependencies(jhp_runtime jhp_prelude)
@@ -181,7 +189,7 @@ target_compile_definitions(jhp_runtime PRIVATE
 target_include_directories(jhp_runtime
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${JHP_GEN_DIR})
-target_link_libraries(jhp_runtime PRIVATE jhp_quickjs)
+target_link_libraries(jhp_runtime PRIVATE jhp_quickjs ${CMAKE_DL_LIBS})
 if(WIN32)
     target_link_libraries(jhp_runtime PRIVATE bcrypt ws2_32)
     # php.exe + php7.dll style split: the runtime dll must be jhp8ts.dll, not
@@ -424,11 +432,16 @@ if(JHP_BUILD_TESTS)
         "date.timezone = UTC\n"
         "extension = jhp_mbstring\n"
         "extension = jhp_apcu\n"
-        "extension = jhp_demo\n")
+        "extension = jhp_demo\n"
+        "extension = jhp_mysqli\n")
     add_test(NAME cli_hello COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/hello.jhp)
     set_tests_properties(cli_hello PROPERTIES PASS_REGULAR_EXPRESSION "Hello, JHP")
     add_test(NAME cli_stdlib COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/stdlib.jhp)
     set_tests_properties(cli_stdlib PROPERTIES PASS_REGULAR_EXPRESSION "stdlib OK")
+    # the mysqli case only proves the module loads unless JHP_MYSQL_TEST=1 is
+    # exported, which is what tools/mysqli_smoke.py sets for a real server
+    add_test(NAME cli_mysqli COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/mysqli.jhp)
+    set_tests_properties(cli_mysqli PROPERTIES PASS_REGULAR_EXPRESSION "mysqli OK")
     add_test(NAME cli_include COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/include/main.jhp)
     set_tests_properties(cli_include PROPERTIES PASS_REGULAR_EXPRESSION "include OK")
     add_test(NAME cli_exit COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/exit.jhp)
@@ -476,6 +489,9 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_ini_dir PROPERTIES PASS_REGULAR_EXPRESSION "ini_dir OK")
     add_test(NAME cli_echo_if COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/echo_if.jhp)
     set_tests_properties(cli_echo_if PROPERTIES PASS_REGULAR_EXPRESSION "echo_if OK")
+    add_test(NAME cli_phpext COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/phpext.jhp)
+    set_tests_properties(cli_phpext PROPERTIES PASS_REGULAR_EXPRESSION "phpext OK"
+        FAIL_REGULAR_EXPRESSION "FAIL")
     add_test(NAME cli_compat COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/compat.jhp)
     set_tests_properties(cli_compat PROPERTIES PASS_REGULAR_EXPRESSION "compat OK")
 
@@ -491,6 +507,13 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_parity PROPERTIES PASS_REGULAR_EXPRESSION "parity OK")
     add_test(NAME cli_functions COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/functions.jhp)
     set_tests_properties(cli_functions PROPERTIES PASS_REGULAR_EXPRESSION "functions OK")
+    # optional PHP extension host: the surface must exist and fail cleanly when
+    # no PHP runtime is configured (phphost-live.jhp needs one, see
+    # tools/phphost_smoke.py)
+    add_test(NAME cli_phphost COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/phphost.jhp)
+    set_tests_properties(cli_phphost PROPERTIES
+        PASS_REGULAR_EXPRESSION "phphost OK"
+        FAIL_REGULAR_EXPRESSION "FAIL:")
     add_test(NAME cli_lint_error COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/bad.jhp)
     set_tests_properties(cli_lint_error PROPERTIES WILL_FAIL TRUE)
     # PHP conformance: replay tests/conformance/cases.txt and diff every answer
