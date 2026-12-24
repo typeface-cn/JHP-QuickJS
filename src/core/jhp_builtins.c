@@ -430,9 +430,7 @@ int jhp_install_builtins(JSContext *ctx, jhp_request *r)
 
     if (jhp_install_fs(ctx, r) != 0 || jhp_install_sys(ctx, r) != 0 ||
         jhp_install_os(ctx) != 0 ||
-        jhp_install_hash(ctx) != 0 || jhp_install_zlib(ctx) != 0 || jhp_install_net(ctx, r) != 0 || jhp_install_proc(ctx, r) != 0 || jhp_install_http(ctx, r) != 0 ||
-        jhp_install_phphost(ctx) != 0 ||
-        jhp_install_phpext(ctx) != 0) {
+        jhp_install_hash(ctx) != 0 || jhp_install_zlib(ctx) != 0 || jhp_install_net(ctx, r) != 0 || jhp_install_proc(ctx, r) != 0 || jhp_install_http(ctx, r) != 0) {
         return -1;
     }
     return 0;

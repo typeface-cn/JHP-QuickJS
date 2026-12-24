@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#define JHP_VERSION       "0.9.25"
+#define JHP_VERSION       "0.9.22"
 #define JHP_API_VERSION   20261223u
 #define JHP_MODULE_ABI    20261223u
 

@@ -5,8 +5,6 @@
  * jhpdbg.exe (diagnostics shell), just like php.exe / php-win.exe.
  */
 #include "jhp.h"
-#include "jhp_phphost.h"
-#include "jhp_phpext.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,8 +79,6 @@ static void print_help(void)
            "  -l <file>        syntax check only\n"
            "  -c <path>        look for jhp.ini in <path>\n"
            "  -d key=value     set an ini entry (may be repeated)\n"
-           "  --php-host=<dir> use PHP's own extension DLLs (dir with php8ts.dll)\n"
-           "  --php-ext=<list> comma separated extensions to load, e.g. openssl,zip\n"
            "  -m               show loaded modules/extensions\n"
            "  -i               show build and ini information\n"
            "  -v               version\n"
@@ -105,7 +101,7 @@ static void print_info(void)
         "jhp.extension_dir", "jhp.include_path", "jhp.doc_root", "jhp.error_log",
         "jhp.display_errors", "jhp.log_errors", "jhp.max_execution_time",
         "jhp.memory_limit", "jhp.default_charset", "jhp.session.save_path",
-        "jhp.template.cache", "jhp.php_host.dir", "jhp.php_host.ext", NULL
+        "jhp.template.cache", NULL
     };
     int i;
 
@@ -113,13 +109,7 @@ static void print_info(void)
     printf("Build => %s\n", jhp_build_id());
     printf("Thread Safety => %s\n", jhp_is_thread_safe() ? "enabled" : "disabled");
     printf("JavaScript Engine => QuickJS\n");
-    printf("Loaded extensions => %d\n", jhp_module_count());
-    if (jhp_phphost_active())
-        printf("PHP extension host => %s (%s)\n", jhp_phphost_version(),
-               jhp_ini_get("jhp.php_host.dir", ""));
-    else
-        printf("PHP extension host => disabled\n");
-    printf("\n");
+    printf("Loaded extensions => %d\n\n", jhp_module_count());
     printf("[jhp.ini]\n\n");
     for (i = 0; keys[i]; i++)
         printf("%-28s => %s\n", keys[i], jhp_ini_get(keys[i], ""));
@@ -316,8 +306,6 @@ static int dbg_repl(void)
 static int cli_main(int argc, char **argv)
 {
     const char *ini = NULL, *file = NULL, *code = NULL, *lint = NULL;
-    const char *php_host = NULL, *php_ext = NULL;
-    const char *php_ext_dir = NULL, *php_ext_load = NULL;
     int info = 0, modules = 0, show_version = 0, help = 0;
     int i, script_argc = 0;
     char **script_argv = NULL;
@@ -328,44 +316,9 @@ static int cli_main(int argc, char **argv)
         if (!strcmp(argv[i], "-c") && i + 1 < argc) {
             ini = argv[i + 1];
             i++;
-        } else if (!strncmp(argv[i], "--php-host=", 11)) {
-            php_host = argv[i] + 11;
-        } else if (!strncmp(argv[i], "--php-ext=", 10)) {
-            php_ext = argv[i] + 10;
-        } else if (!strncmp(argv[i], "--php-ext-dir=", 14)) {
-            php_ext_dir = argv[i] + 14;
-        } else if (!strncmp(argv[i], "--php-ext-load=", 15)) {
-            php_ext_load = argv[i] + 15;
         }
     }
     jhp_startup(ini);
-    if (php_ext_dir || php_ext_load) {
-        /* direct loading: no PHP runtime, JHP exports the Zend ABI itself */
-        char derr[512];
-        const char *dir = php_ext_dir;
-        if (php_ext_dir)
-            jhp_ini_set("jhp.php_ext.dir", php_ext_dir);
-        if (php_ext_load)
-            jhp_ini_set("jhp.php_ext.ext", php_ext_load);
-        if (!dir || !*dir)
-            dir = jhp_ini_get("jhp.php_ext.dir", "");
-        if (jhp_phpext_load_list(dir, jhp_ini_get("jhp.php_ext.ext", "")) != 0)
-            fprintf(stderr, "jhp: php-ext: %s\n", jhp_phpext_error());
-    }
-    if (php_host || php_ext) {
-        const char *d;
-        char herr[512];
-        if (php_host)
-            jhp_ini_set("jhp.php_host.dir", php_host);
-        if (php_ext)
-            jhp_ini_set("jhp.php_host.ext", php_ext);
-        /* jhp_startup() already read the ini; the command line is applied here */
-        d = jhp_ini_get("jhp.php_host.dir", "");
-        if (d && *d &&
-            jhp_phphost_start(d, jhp_ini_get("jhp.php_host.ext", ""), herr,
-                              sizeof herr) != 0)
-            fprintf(stderr, "jhp: php-host: %s\n", herr);
-    }
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -381,9 +334,6 @@ static int cli_main(int argc, char **argv)
             modules = 1;
         } else if (!strcmp(a, "-i") || !strcmp(a, "--info")) {
             info = 1;
-        } else if (!strncmp(a, "--php-host=", 11) || !strncmp(a, "--php-ext=", 10) ||
-                   !strncmp(a, "--php-ext-dir=", 14) || !strncmp(a, "--php-ext-load=", 15)) {
-            /* already applied before the first request */
         } else if (!strcmp(a, "-c") && i + 1 < argc) {
             i++;
         } else if (!strcmp(a, "-d") && i + 1 < argc) {

@@ -226,11 +226,11 @@ PHP 的 mysqli 是 libmysqlclient/mysqlnd 的一层壳；JHP 不链接任何 MyS
 
 | 能用的 | 说明 |
 | --- | --- |
-| 连接与查询 | `mysqli_connect`（含 ini 默认值 `mysqli.default_host` / `default_user` / `default_pw` / `default_port`）、`mysqli_query`、`mysqli_select_db`、`mysqli_ping`、`mysqli_set_charset`、`mysqli_close` |
+| 连接与查询 | `mysqli_connect`（含 ini 默认值 `mysqli.default_host` / `default_user` / `default_pw` / `default_port`）、`mysqli_query`、`mysqli_real_query`、`mysqli_select_db`、`mysqli_ping`、`mysqli_set_charset`、`mysqli_close` |
 | 取值 | `mysqli_fetch_assoc` / `_row` / `_array`（`MYSQLI_ASSOC`=1、`MYSQLI_NUM`=2、`MYSQLI_BOTH`=3）/ `_object`、`mysqli_num_rows`、`mysqli_num_fields`、`mysqli_data_seek`、`mysqli_free_result` |
 | 状态 | `mysqli_error` / `mysqli_errno` / `mysqli_insert_id` / `mysqli_affected_rows` / `mysqli_get_server_info` / `mysqli_get_host_info` / `mysqli_get_client_info` / `mysqli_connect_error` / `mysqli_connect_errno` |
 | 事务 | `mysqli_begin_transaction` / `mysqli_commit` / `mysqli_rollback` / `mysqli_autocommit` |
-| 转义 | `mysqli_real_escape_string`（等价别名 `mysqli_escape_string`，不接收连接外的第二个参数差异） |
+| 转义 | `mysqli_real_escape_string`（同义名 `mysqli_escape_string`） |
 
 - 值是**字符串**，SQL `NULL` 是 `null`：和 PHP mysqli 不开 `MYSQLI_OPT_INT_AND_FLOAT_NATIVE`
   时一致（`id` 是 `"1"` 而不是 `1`）。句柄是普通对象 `{__type:'mysqli'|'mysqli_result', id}`，
@@ -241,6 +241,7 @@ PHP 的 mysqli 是 libmysqlclient/mysqlnd 的一层壳；JHP 不链接任何 MyS
 - 错误模型等于 `mysqli_report(MYSQLI_REPORT_OFF)`：失败返回 `false`，错误落在
   `mysqli_errno()` / `mysqli_error()`（连接阶段是 `mysqli_connect_errno()` / `mysqli_connect_error()`），
   不抛异常，也没有 `mysqli_report()` 开关。
+- 请求结束时未关闭的连接/结果集会像 PHP 的资源一样被清掉，socket 不会泄漏到下一个请求。
 - **未实现**：预处理语句与二进制协议（`mysqli_stmt_*`、`mysqli_prepare`）、
   `mysqli_multi_query` 的多结果集遍历（多余结果会被丢弃以保证连接可继续用）、
   `mysqli_store_result` / `use_result` 的分离、异步查询、`MYSQLI_OPT_*` 选项、SSL。
@@ -262,8 +263,6 @@ PHP 的 mysqli 是 libmysqlclient/mysqlnd 的一层壳；JHP 不链接任何 MyS
 - `flock()`：保留函数名但始终返回 `false`（文件锁未接进运行时）。
 - 引用传递（`&$x`）：JS 没有引用，数组/对象天然共享。
 - `ext\jhp_pdo`、`jhp_curl`、`jhp_gd`、`jhp_openssl` 尚未提供；HTTP 客户端请用宿主能力或在扩展里实现。
-  **0.9.22 起有另一条路**：`--php-host=<官方 PHP 目录>` 直接把 PHP 官方编译的 `php_openssl.dll`、
-  `php_zip.dll` 等当扩展用（官方 `php8ts.dll` 作宿主），见 `docs/PHP-HOST.md`。
 - 输出压缩、OPcache 之类的字节码缓存（模板编译缓存已覆盖大部分收益）。
 
 ## 0.9.13 补充（PHP 手册对位）

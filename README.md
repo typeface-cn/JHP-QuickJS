@@ -15,23 +15,6 @@ echo "<p>现在是 " + date("Y-m-d H:i:s") + "</p>";
 js?>
 ```
 
-## Loading a real PHP extension binary
-
-```bash
-jhp --php-ext-dir=/path/to/php/ext --php-ext-load=bz2 script.jhp
-```
-
-```js
-var c = bzcompress('hello');   // Uint8Array: real bytes, no base64
-var d = bzdecompress(c);       // 'hello'
-gettext('hello');              // 'hello'
-php_ext_info();                // {mode:'direct', loaded:true, modules:[{name:'bz2',...}]}
-```
-
-JHP exports the Zend ABI itself, so the extension binary binds to JHP and runs inside the
-process — no `php8ts.dll`.  Plain-function extensions (bz2, gettext) work today;
-object/stream extensions need more of the ABI.  Details: `docs/PHP-EXT-DIRECT.md`.
-
 ## 特性
 
 - **三种运行方式**：CLI、CGI、FastCGI（JHP-FPM），以及 Apache 2.4 模块（`mod_jhp` 等价物）。
@@ -48,14 +31,14 @@ object/stream extensions need more of the ABI.  Details: `docs/PHP-EXT-DIRECT.md
 - **扩展机制**：`ext\jhp_apcu.dll`（共享内存缓存）、`ext\jhp_mbstring.dll`（UTF-8 字符串）、
   `ext\jhp_mysqli.dll`（MySQL/MariaDB 客户端）、`ext\jhp_demo.dll`（示例）。一个 DLL 导出一个
   `jhp_module_entry()` 即可，和 PHP 的 `get_module()` 同构。
-- **模板编译缓存**：按 `path + mtime` 缓存编译结果，并记录每个被内联 include 的 mtime，
-  任一依赖改动即失效；错误行号映射回模板行号。
-- **PHP 风格的 include**：字面量路径（以及 `__DIR__ + '/x.jhp'` 这类常量表达式）在编译期内联并共享作用域，
-  `__FILE__` / `__DIR__` / `__LINE__` 在编译期替换，`include_once` / `require_once` 只执行一次。
 - **自带 MySQL 客户端**：`jhp_mysqli` 不链接 libmysqlclient，自己说 MySQL 线协议
   （text protocol），`mysqli_connect` / `mysqli_query` / `mysqli_fetch_assoc` … 的返回值与
   PHP 的 mysqli 逐行对得上（`tests/mysqli_parity.php` 与 `tests/cases/mysqli_parity.jhp` 同源对拍）。
   不支持预处理语句（`mysqli_stmt_*`）、TLS 和 `caching_sha2_password` 的 RSA 全量认证。
+- **模板编译缓存**：按 `path + mtime` 缓存编译结果，并记录每个被内联 include 的 mtime，
+  任一依赖改动即失效；错误行号映射回模板行号。
+- **PHP 风格的 include**：字面量路径（以及 `__DIR__ + '/x.jhp'` 这类常量表达式）在编译期内联并共享作用域，
+  `__FILE__` / `__DIR__` / `__LINE__` 在编译期替换，`include_once` / `require_once` 只执行一次。
 - **引擎随构建取最新**：QuickJS 不放进仓库，`cmake` 配置阶段从 quickjs-ng 官方发布
   下载最新版源码（按版本缓存、可指定 tag、可指本地树），所以每次构建用的都是上游当前版本。
 
@@ -183,8 +166,6 @@ jhp-cgi -f examples/hello.jhp
 jhp-fpm -l 127.0.0.1:9000 -c jhp.ini
 ```
 
-命令行另外还有 `--php-host=DIR --php-ext=openssl,zip`，见下面「PHP 扩展宿主」。
-
 nginx 与 Apache 的配置样例在 `sapi/nginx/nginx.conf.example`、`sapi/apache/httpd.conf.example`。
 
 ## 嵌入（libjhp）
@@ -221,30 +202,6 @@ nginx 与 Apache 的配置样例在 `sapi/nginx/nginx.conf.example`、`sapi/apac
 FrankenJHP 用法：`go build -tags jhp_embed`，把 `libjhp.dll` 与 `jhp8ts.dll` 放在同一目录
 （它的加载器会在 `LoadLibraryA` 报 126 后用 `LOAD_WITH_ALTERED_SEARCH_PATH` 重试），
 `appRoot` 指向带 `ext\` 的目录即可。
-
-## PHP 扩展宿主（可选）
-
-想用 PHP 官方发行包 `ext\` 下的扩展（`php_openssl.dll`、`php_zip.dll`、`php_intl.dll` 等）时，
-把 `--php-host` 指到官方包解压出来的目录即可——不用编译任何东西：
-
-```bash
-jhp --php-host=C:\php --php-ext=openssl,zip app.jhp
-```
-
-```php
-<?js
-$i = php_host_info();                 // {active, version, extensions: [...], error}
-$iv = '0123456789abcdef';
-$c  = php_ext_call_bytes('openssl_encrypt', 'secret', 'aes-128-cbc', $iv, 0, $iv);
-echo php_ext_call('openssl_decrypt', array('b64' => $c), 'aes-128-cbc', $iv, 0, $iv);
-js?>
-```
-
-做法是把官方 `php8ts.dll` 当**扩展宿主**：PHP 自己启动、自己按 `extension=` 加载自己的扩展、
-自己执行函数，JHP 只给启动参数和输出缓冲区（不模仿 Zend ABI，也就不随 PHP 改版而崩）。
-`ini` 里写 `jhp.php_host.dir` / `jhp.php_host.ext` 等价；不配时宿主不启动，行为与以前完全一致。
-同名函数仍以 JHP 的为准（`strlen()` 还是 JHP 的，PHP 的走 `php_ext_call('strlen', ...)`）。
-细节、二进制传参与限制见 `docs/PHP-HOST.md`。
 
 ## 模板语法
 
@@ -326,7 +283,6 @@ JHP_EXT_ENTRY(my_module)
 | `template.cache` / `compile.check_mtime` | `On/On` | 编译缓存 |
 | `session.save_path` | 空（用临时目录） | 文件型 session |
 | `apcu.shm_size` | `2M` | 共享内存段大小 |
-| `php_host.dir` / `php_host.ext` | 空 | 可选：用官方 `php8ts.dll` 当扩展宿主，见 `docs/PHP-HOST.md` |
 
 ## 与 PHP 的对应关系
 
@@ -347,9 +303,8 @@ src/core/           引擎、编译器、请求、标准库的 C 部分
 src/js/             prelude：约 1000 行 JS 标准库
 src/sapi/cli|cgi|fpm|apache2handler   各前端
 ext/                apcu / mbstring / demo
-src/compat/         jhp_phphost.c：把官方 php8ts.dll 当 PHP 扩展宿主（可选）
 tools/              embed.py（打包 prelude）、fetch_quickjs.py、fetch_deps.py、
-                    package_win.ps1、php_coverage.py（PHP 对位审计）、phphost_smoke.py
+                    package_win.ps1、php_coverage.py（PHP 对位审计）
 third_party/apache  仅下载缓存：httpd 头文件与 .lib（不进仓库）
 tests/cases/        ctest 用例
 .github/workflows/windows.yaml  Windows 自动构建 + 打包 + 发布
@@ -358,8 +313,6 @@ tests/cases/        ctest 用例
 ## 已知限制
 
 - 只实现 UTF-8；`mbstring` 扩展的非 UTF-8 编码转换不在范围内。
-- PHP 官方扩展（`php_openssl.dll` 等）通过可选的「PHP 扩展宿主」使用，见 `docs/PHP-HOST.md`；
-  不启用时 `php_ext_call()` 会抛异常说明原因，不会静默失败。
 - 没有 JIT；QuickJS 解释执行，性能量级接近 PHP 7 的解释器。
 - 对象/数组在 C 扩展里以 QuickJS 值传递，扩展 ABI 只有标量与字符串访问器。
 - Apache 模块需要 httpd 2.4 的头文件；CI 里通过 Apache Lounge 获取，拿不到时该 DLL 不产出。
