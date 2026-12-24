@@ -31,6 +31,11 @@ debug = Off
 ; limits
 max_execution_time = 30
 memory_limit = 128M
+; memory_limit bounds the JS heap only; these bound the C buffers a
+; request can grow (K/M/G suffixes are accepted)
+post_max_size = 64M
+zlib.max_output_size = 64M
+http.max_response_size = 32M
 
 ; output
 default_charset = "UTF-8"
@@ -51,7 +56,9 @@ session.gc_maxlifetime = 1440
 session.cookie_lifetime = 0
 session.auto_start = Off
 
-date.timezone = "Asia/Shanghai"
+; date()/strtotime() read this and nothing else: an empty value means UTC
+; (PHP's default), so a template gives the same answer on every machine
+date.timezone = "UTC"
 
 cgi.fix_pathinfo = On
 

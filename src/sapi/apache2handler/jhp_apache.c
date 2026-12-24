@@ -205,7 +205,10 @@ static int jhp_handler(request_rec *r)
             return setup;
         }
         if (ap_should_client_block(r)) {
-            const long max_body = 64L * 1024 * 1024;
+            long max_body = (long)jhp_ini_get_size("jhp.post_max_size",
+                                                   64LL * 1024 * 1024);
+            if (max_body <= 0)
+                max_body = 64L * 1024 * 1024;
             char *body = NULL;
             char chunk[8192];
             long total = 0;

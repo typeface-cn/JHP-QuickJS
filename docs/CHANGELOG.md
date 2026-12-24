@@ -1,3 +1,46 @@
+## 0.9.25
+
+补掉 0.9.24 复查里留给决策的五件事。五项都做了实测对照（同一个模板分别跑 0.9.24 和
+本版本），并把每一条都落成了 `ctest` 用例。
+
+- **修（行号）：`jhp.template.cache=0` 时错误行号退化成生成行号。** 段表原先只挂在编译
+  缓存条目上，缓存关掉就没有反查表。现在每个编译单元的行映射同时存进
+  `jhp_request`（`jhp_src_map` 链表），`jhp_map_line()` 先查请求、再回落到缓存；
+  `remap_error_text()` 改为带请求调用。0.9.24 在缓存关闭时报
+  `main.jhp:7`（生成行），本版本报 `thrower.jhp:3`，与开启缓存完全一致。
+  用例：`cli_nocache_lines`（`tests/ini/nocache.ini`）。
+- **修（内存）：`jhp.memory_limit` 只管 JS 堆，C 侧缓冲无上限。** 新增三个 ini 键，单位
+  支持 `K`/`M`/`G`：
+  - `jhp.post_max_size`（默认 `64M`）：笼统约束请求体（含 multipart 上传、`$_FILES`
+    临时文件的内容）。CGI 原本把超过 64MB 的请求体**静默截断后照常执行**，Apache 把
+    上限写死成 64MB，FPM 则**完全没有上限**（按需翻倍 realloc，一个连接能把进程撑爆）。
+    现在三家统一读这个键：CGI/FPM 超限先读完再回 `413 Request Entity Too Large`，
+    Apache 继续用 `HTTP_REQUEST_ENTITY_TOO_LARGE`。用例：`cgi_post_limit`
+    （`tools/post_limit_smoke.py`）；FPM 侧用 4KB/8KB body 实测 200→413。
+  - `jhp.http.max_response_size`（默认 `32M`）：`httpFetch()`/`file_get_contents()`
+    的响应体超出即放弃并记一条 WARN，不再一路 realloc 到 malloc 失败。
+  - `jhp.zlib.max_output_size`（默认 `64M`）：`gzuncompress()`/`gzinflate()`/
+    `gzdecode()` 的解压输出上限——几百字节的 deflate 流可以合法地展开成几十 GB，
+    输入侧的上限管不住它。用例：`cli_zlib_limit`。
+- **修（include 解析）：动态 include 只按主脚本目录解析，字面量 include 却按“包含它的
+  文件”解析。** 现在两者走同一个 `jhp_resolve_include()`：绝对路径 → 当前文件所在目录
+  → `jhp.include_path` → 主脚本目录 → cwd。编译器在改写 `include <表达式>` 时把当前
+  文件名作为第二个实参传给 `__jhp.include()`；`include_once` 的去重键也换成了**解析后的
+  路径**（原来是原始字符串，`a/x.jhp` 与 `./x.jhp` 会被当成两个文件重复执行）。用例：
+  `cli_include_dirs`。
+- **修（时区）：`date()`/`strtotime()` 在部分写法上跟着宿主 TZ 走。** 带时区表的路径本来
+  就是确定的，但 `strtotime()` 的最后一级回落到 `Date.parse()`，那读的是**机器**的时区：
+  同一个模板在 Windows runner（UTC）和 +08 开发机上算出的时间戳不同。现在删掉这个兜底，
+  改由自带的 `_parseWall()` 处理 `YYYY-MM-DD`、`YYYY/MM/DD`、`MM/DD/YYYY`、
+  `DD.MM.YYYY`、`YYYYMMDD[HHMMSS]`、`5 Mar 2026`、`Mar 5, 2026`、裸 `HH:MM[:SS]`，
+  一律按 `date.timezone` 解释；无法识别的字符串返回 `false`（PHP 同）。`date.timezone`
+  为空时按 UTC（PHP 默认），`ini_set('date.timezone', ...)` 在请求内即时生效。
+  用例：`cli_timezone`。
+- 测试：25→32，新增 `cli_nocache_lines`、`cli_include_dirs`、`cli_zlib_limit`、
+  `cli_timezone`、`cgi_post_limit`（外加 `tests/ini/nocache.ini`、
+  `tests/cases/body.jhp`、`tools/post_limit_smoke.py`）。
+- 公共头新增 `jhp_ini_get_size()`（`"64M"` 这类带单位的取值），SAPI 用它读上限。
+
 ## 0.9.24
 
 全量复查：清掉 PHP 宿主残留，修掉一批实测出来的问题。
@@ -34,8 +77,6 @@
   不存在过滤掉。
 - 修：`throw "字符串"` 被报成 `undefined: undefined`——`take_prop_string()` 把不存在的
   `message`/`name` 属性转成了字符串 `"undefined"`，取不到属性时应当返回 NULL。
-- 已知未改：`jhp.template.cache=0` 时，错误信息里的行号只能给出生成后的行号——段表
-  挂在缓存条目上，缓存关掉就没有反查表。
 
 ## 0.9.23
 

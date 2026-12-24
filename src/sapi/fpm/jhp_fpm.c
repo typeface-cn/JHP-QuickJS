@@ -138,6 +138,10 @@ static const char *reason_for(int code)
     case 403: return "Forbidden";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
+    case 413: return "Request Entity Too Large";
+    case 414: return "Request URI Too Long";
+    case 431: return "Request Header Fields Too Large";
+    case 501: return "Not Implemented";
     case 500: return "Internal Server Error";
     case 502: return "Bad Gateway";
     case 503: return "Service Unavailable";
@@ -303,6 +307,12 @@ static int handle_connection(sock_t fd)
     size_t stdin_len = 0, stdin_cap = 0;
     int keep = 0, rc = 0;
     int params_done = 0, stdin_done = 0;
+    int stdin_too_big = 0;
+    size_t post_max = 0;
+    {
+        long long lim = jhp_ini_get_size("jhp.post_max_size", 64LL * 1024 * 1024);
+        post_max = lim > 0 ? (size_t)lim : 0;
+    }
 
     memset(&x, 0, sizeof(x));
     x.conn.fd = fd;
@@ -363,6 +373,13 @@ static int handle_connection(sock_t fd)
                     want = sizeof(buf);
                 if (read_exact(fd, buf, want) != 0) {
                     goto fail;
+                }
+                /* FPM had no ceiling at all: a client could make one request
+                   grow the buffer until malloc failed */
+                if (post_max && stdin_len + want > post_max) {
+                    stdin_too_big = 1;
+                    got += want;      /* the record was read, just not kept */
+                    continue;
                 }
                 if (stdin_len + want + 1 > stdin_cap) {
                     size_t cap = stdin_cap ? stdin_cap * 2 : 8192;
@@ -431,6 +448,29 @@ static int handle_connection(sock_t fd)
             if (!r) {
                 send_end_request(&x.conn, 1);
                 break;
+            }
+            if (stdin_too_big) {
+                char msg[160];
+                int n;
+                ctx_status(&x, 413);
+                ctx_header(&x, "Content-Type", "text/plain; charset=UTF-8");
+                n = snprintf(msg, sizeof(msg),
+                             "POST body exceeds jhp.post_max_size (%s)\n",
+                             jhp_ini_get("jhp.post_max_size", "64M"));
+                ctx_write(&x, msg, n > 0 ? (size_t)n : 0);
+                if (!x.conn.headers_done)
+                    conn_begin_response(&x.conn, 413);
+                send_record(&x.conn, FCGI_STDOUT, (const unsigned char *)"", 0);
+                send_end_request(&x.conn, 0);
+                jhp_request_end(r);
+                r = NULL;
+                params_len = 0;
+                stdin_len = 0;
+                stdin_too_big = 0;
+                params_done = stdin_done = 0;
+                if (!keep)
+                    break;
+                continue;
             }
             {
                 char *pn = (char *)malloc(params_len + 1);

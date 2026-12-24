@@ -27,6 +27,23 @@ typedef struct jhp_file_handle {
 #define JHP_HANDLE_FILE 0
 #define JHP_HANDLE_PROC 1
 
+/* one entry of the generated-line -> template-line map: line 1 of [path]
+   appears at generated line [gen_start] */
+typedef struct jhp_map_seg {
+    int   gen_start;
+    char *path;
+} jhp_map_seg;
+
+/* every compiled unit of a request keeps its own map, so a stack trace still
+   points at the template when jhp.template.cache=0 (the compile cache used to
+   be the only place the map was stored) */
+typedef struct jhp_src_map {
+    char        *path;
+    jhp_map_seg *segs;
+    int          nsegs;
+    struct jhp_src_map *next;
+} jhp_src_map;
+
 struct jhp_request {
     const jhp_sapi *sapi;
 
@@ -74,6 +91,11 @@ struct jhp_request {
     char     **uploads;         /* temp files created for $_FILES, removed at end */
     int        upload_count;
     int        upload_cap;
+
+    jhp_src_map *src_maps;      /* one per compiled unit, lives with the request */
+    char     **included;        /* files already pulled in by include_once */
+    int        included_count;
+    int        included_cap;
 };
 
 /* ---- engine (jhp_engine.c) ---- */
@@ -88,7 +110,6 @@ int         jhp_engine_interrupt(JSContext *ctx, void *opaque);
 void        jhp_ini_defaults(void);
 void        jhp_ini_apply_overrides(void);
 void        jhp_ini_free(void);
-int         jhp_ini_get_size(const char *key, long long dflt);
 int         jhp_ini_extension_count(void);
 const char *jhp_ini_extension_at(int i);
 
@@ -110,6 +131,13 @@ int         jhp_compile_snippet(jhp_request *r, const char *code, size_t len,
                                char *err, size_t errlen);
 int         jhp_compile_map_line(const char *path, int gen_line, char **out_path,
                                  int *out_line);
+/* request-local copy of a compiled unit's line map */
+void        jhp_request_map_set(jhp_request *r, const char *path,
+                                const jhp_map_seg *segs, int nsegs);
+/* generated line of [path] -> template file and line; request maps win, the
+   compile cache is the fallback */
+int         jhp_map_line(jhp_request *r, const char *path, int gen_line,
+                         char **out_path, int *out_line);
 
 /* ---- request / output (jhp_request.c) ---- */
 int         jhp_sapi_write(jhp_request *r, const char *buf, size_t len);
@@ -121,6 +149,11 @@ void        jhp_sapi_finish(jhp_request *r);
 void        jhp_request_fail(jhp_request *r, const char *fmt, ...);
 /* resolve a path against the script directory when a virtual cwd is active */
 char       *jhp_request_resolve(const jhp_request *r, const char *path);
+/* include lookup: absolute, then the including file's directory, then
+   jhp.include_path, then the main script's directory, then the cwd */
+char       *jhp_resolve_include(jhp_request *r, const char *inc, const char *from_file);
+/* returns 1 the first time [path] is seen for this request, 0 afterwards */
+int         jhp_request_mark_included(jhp_request *r, const char *path);
 
 /* ---- builtins ---- */
 int         jhp_install_builtins(JSContext *ctx, jhp_request *r);

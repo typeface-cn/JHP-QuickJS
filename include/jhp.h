@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#define JHP_VERSION       "0.9.24"
+#define JHP_VERSION       "0.9.25"
 #define JHP_API_VERSION   20261223u
 #define JHP_MODULE_ABI    20261223u
 
@@ -52,6 +52,8 @@ JHP_API void        jhp_thread_cleanup(void);
 JHP_API const char *jhp_ini_get(const char *key, const char *dflt);
 JHP_API int         jhp_ini_set(const char *key, const char *value);
 JHP_API long        jhp_ini_get_long(const char *key, long dflt);
+/* "64M" / "512K" / plain bytes -> size in bytes; [dflt] when unset */
+JHP_API int         jhp_ini_get_size(const char *key, long long dflt);
 JHP_API int         jhp_ini_get_bool(const char *key, int dflt);
 JHP_API int         jhp_ini_parse_file(const char *path);
 JHP_API int         jhp_ini_parse_string(const char *text, size_t len);

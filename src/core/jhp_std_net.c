@@ -479,7 +479,20 @@ static int http_once(const char *host, int port, const char *path, const char *m
     {
         char buf[8192];
         size_t got;
+        long long limit = jhp_ini_get_size("jhp.http.max_response_size",
+                                           32LL * 1024 * 1024);
+        size_t maxresp = limit > 0 ? (size_t)limit : 0;
         while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
+            /* a response has no size on the wire we can trust: stop instead of
+               growing the buffer until malloc fails */
+            if (maxresp && resp.len + got > maxresp) {
+                jhp_log(JHP_LOG_WARN,
+                        "http: response from %s exceeds jhp.http.max_response_size (%lu bytes)",
+                        host ? host : "?", (unsigned long)maxresp);
+                fclose(f);
+                free(resp.p);
+                return -1;
+            }
             if (sb_put(&resp, buf, got) != 0) {
                 fclose(f);
                 free(resp.p);

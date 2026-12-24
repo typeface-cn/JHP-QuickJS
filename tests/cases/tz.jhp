@@ -1,0 +1,33 @@
+<?js
+/*
+ * tz.jhp - date()/strtotime() must follow date.timezone, never the host TZ.
+ * The old strtotime() fell back to Date.parse(), which reads the machine's
+ * timezone: on a UTC build runner "Mar 5 2026 10:00" and on a +08 workstation
+ * it produced different timestamps.
+ */
+function ok(c, what) { if (!c) throw new Error('tz: ' + what); }
+
+ini_set('date.timezone', 'UTC');
+ok(strtotime('2026-03-05 10:00:00') === 1772704800, 'utc iso');
+ok(strtotime('Mar 5 2026 10:00:00') === 1772704800, 'utc month name');
+ok(strtotime('2026-03-05T10:00:00') === 1772704800, 'utc T separator');
+ok(mktime(10, 0, 0, 3, 5, 2026) === 1772704800, 'utc mktime');
+
+ini_set('date.timezone', 'Asia/Shanghai');
+ok(strtotime('2026-03-05 10:00:00') === 1772676000, 'shanghai iso');
+ok(strtotime('Mar 5 2026 10:00:00') === 1772676000, 'shanghai month name');
+ok(strtotime('2026/03/05 10:00:00') === 1772676000, 'slashed date');
+ok(strtotime('03/05/2026 10:00:00') === 1772676000, 'us slashed date');
+ok(strtotime('20260305') === 1772640000, 'compact date');
+ok(strtotime('2026-03-05 10:00:00 +1 day') === 1772762400, 'relative suffix');
+ok(date('Y-m-d H:i', 1772676000) === '2026-03-05 10:00', 'format back');
+ok(date('e', 1772676000) === 'Asia/Shanghai', 'zone name');
+
+ini_set('date.timezone', 'America/New_York');
+ok(strtotime('Mar 5 2026 10:00:00') === 1772722800, 'new york month name');
+
+/* an unsupported string is false, not a host-local guess */
+ok(strtotime('not a date at all') === false, 'garbage');
+
+echo "TZ OK\n";
+?>

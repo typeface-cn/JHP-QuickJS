@@ -40,6 +40,12 @@ void jhp_ini_defaults(void)
     jhp_table_set(&g_ini, "jhp.html_errors", "0");
     jhp_table_set(&g_ini, "jhp.max_execution_time", "30");
     jhp_table_set(&g_ini, "jhp.memory_limit", "128M");
+    /* memory_limit only bounds the JS heap; these bound the C buffers that
+       a request can grow (body, uploads inside it, HTTP responses, inflate
+       output) */
+    jhp_table_set(&g_ini, "jhp.post_max_size", "64M");
+    jhp_table_set(&g_ini, "jhp.http.max_response_size", "32M");
+    jhp_table_set(&g_ini, "jhp.zlib.max_output_size", "64M");
     jhp_table_set(&g_ini, "jhp.default_charset", "UTF-8");
     jhp_table_set(&g_ini, "jhp.output_buffering", "0");
     jhp_table_set(&g_ini, "jhp.expose_jhp", "1");

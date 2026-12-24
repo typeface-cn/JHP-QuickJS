@@ -281,7 +281,7 @@ int jhp_request_headers_sent(jhp_request *r)
 /* errors                                                              */
 /* ------------------------------------------------------------------ */
 /* rewrite "file:LINE" occurrences using the include map */
-static void remap_error_text(char *text, size_t cap, const char *file)
+static void remap_error_text(jhp_request *r, char *text, size_t cap, const char *file)
 {
     jhp_buf out;
     const char *p = text;
@@ -301,7 +301,7 @@ static void remap_error_text(char *text, size_t cap, const char *file)
             if (isdigit((unsigned char)*num)) {
                 char *mapped_path = NULL;
                 int mapped_line = 0, gen = atoi(num);
-                jhp_compile_map_line(file, gen, &mapped_path, &mapped_line);
+                jhp_map_line(r, file, gen, &mapped_path, &mapped_line);
                 if (mapped_path) {
                     jhp_buf_printf(&out, "%s:%d", mapped_path, mapped_line);
                     free(mapped_path);
@@ -400,7 +400,7 @@ static void report_exception(jhp_request *r, JSValueConst exc, const char *file)
         size_t used = strlen(msg);
         snprintf(msg + used, sizeof(msg) - used, "\n%s", stack);
     }
-    remap_error_text(msg, sizeof(msg), file);
+    remap_error_text(r, msg, sizeof(msg), file);
 
     jhp_request_fail(r, "%s", msg);
     r->status_code = status;
@@ -757,6 +757,97 @@ char *jhp_request_resolve(const jhp_request *r, const char *path)
     return jhp_path_join(r->script_dir, path);
 }
 
+/* include lookup shared by literal (compile-time) and computed (run-time)
+   includes: absolute, the including file's directory, jhp.include_path, the
+   main script's directory, the cwd.  Literal includes used to search the
+   including file while computed ones only looked at the entry script. */
+char *jhp_resolve_include(jhp_request *r, const char *inc, const char *from_file)
+{
+    char *candidate;
+
+    if (!inc)
+        return NULL;
+    if (jhp_path_is_abs(inc)) {
+        if (jhp_path_is_file(inc))
+            return jhp_path_normalize(inc);
+        return NULL;
+    }
+    if (from_file && *from_file) {
+        char *dir = jhp_path_dirname(from_file);
+        candidate = jhp_path_join(dir, inc);
+        free(dir);
+        if (candidate && jhp_path_is_file(candidate)) {
+            char *norm = jhp_path_normalize(candidate);
+            free(candidate);
+            return norm;
+        }
+        free(candidate);
+    }
+    {
+        const char *ip = jhp_ini_get("jhp.include_path", ".");
+        char *copy = jhp_xstrdup(ip), *tok = copy;
+        char sep = ';';
+#ifndef _WIN32
+        sep = ':';
+#endif
+        while (tok && *tok) {
+            char *next = strchr(tok, sep);
+            if (next)
+                *next++ = '\0';
+            if (*tok) {
+                candidate = jhp_path_join(tok, inc);
+                if (candidate && jhp_path_is_file(candidate)) {
+                    char *norm = jhp_path_normalize(candidate);
+                    free(candidate);
+                    free(copy);
+                    return norm;
+                }
+                free(candidate);
+            }
+            tok = next;
+        }
+        free(copy);
+    }
+    if (r && r->script_dir && *r->script_dir) {
+        candidate = jhp_path_join(r->script_dir, inc);
+        if (candidate && jhp_path_is_file(candidate)) {
+            char *norm = jhp_path_normalize(candidate);
+            free(candidate);
+            return norm;
+        }
+        free(candidate);
+    }
+    if (jhp_path_is_file(inc))
+        return jhp_path_normalize(inc);
+    return NULL;
+}
+
+/* per-request set backing include_once */
+int jhp_request_mark_included(jhp_request *r, const char *path)
+{
+    int i;
+
+    if (!r || !path)
+        return 1;
+    for (i = 0; i < r->included_count; i++) {
+        if (!strcmp(r->included[i], path))
+            return 0;
+    }
+    if (r->included_count == r->included_cap) {
+        int ncap = r->included_cap ? r->included_cap * 2 : 8;
+        char **nl = (char **)realloc(r->included, (size_t)ncap * sizeof(char *));
+        if (!nl)
+            return 1;
+        r->included = nl;
+        r->included_cap = ncap;
+    }
+    r->included[r->included_count] = jhp_xstrdup(path);
+    if (!r->included[r->included_count])
+        return 1;
+    r->included_count++;
+    return 1;
+}
+
 /* Threaded SAPIs (Apache on Windows, jhp-fpm on Windows) must not chdir():
  * the cwd is process wide, so concurrent requests would fight over it. */
 static int sapi_wants_virtual_cwd(const char *name)
@@ -875,6 +966,22 @@ void jhp_request_end(jhp_request *r)
         free(r->uploads[i]);
     }
     free(r->uploads);
+    {
+        jhp_src_map *m = r->src_maps;
+        while (m) {
+            jhp_src_map *next = m->next;
+            int k;
+            for (k = 0; k < m->nsegs; k++)
+                free(m->segs[k].path);
+            free(m->segs);
+            free(m->path);
+            free(m);
+            m = next;
+        }
+        for (i = 0; i < r->included_count; i++)
+            free(r->included[i]);
+        free(r->included);
+    }
     free(r);
 }
 

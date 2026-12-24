@@ -158,7 +158,10 @@ t L U e T I O P Z c r u v` 等格式符。
 城市），对美国/欧盟/澳/新/以色列按现行规则计算夏令时，其余按标准时间偏移。表外的
 标识符会被拒绝（返回 `false`，与 PHP 对未知标识符的行为一致），历史时区变迁
 （如 1991 年以前中国的夏令时、2007 年以前美国的起止日期）不还原。默认时区取
-`date.timezone` ini，未设置时为 `UTC`，与进程所在机器的 TZ 无关。
+`date.timezone` ini，未设置时为 `UTC`，与进程所在机器的 TZ 无关；`strtotime()` 不调用
+`Date.parse()`（那会读机器的 TZ），字符串解析由自带的解析器完成：`YYYY-MM-DD`、
+`YYYY/MM/DD`、`MM/DD/YYYY`、`DD.MM.YYYY`、`YYYYMMDD[HHMMSS]`、`5 Mar 2026`、
+`Mar 5, 2026`、裸 `HH:MM[:SS]`、`+1 day` 这类相对后缀；认不出的字符串返回 `false`。
 
 ## HTTP 与输出头
 
@@ -205,9 +208,13 @@ t L U e T I O P Z c r u v` 等格式符。
 - `include` / `require` / `*_once` 后跟**字面量**，或由字面量与 `__DIR__`/`__FILE__`
   用 `+` 拼出的常量表达式（如 `require_once __DIR__ + '/lib.jhp'`），都在编译期内联，
   与被包含文件共享作用域（函数、变量可见），只编译一次并按 mtime 缓存。
-- 其它运行期才能算出的路径（变量、函数返回值）编译成 `__jhp.include(expr)`：
+- 其它运行期才能算出的路径（变量、函数返回值）编译成 `__jhp.include(expr, from)`：
   文件在独立的全局作用域里执行，看不到调用方的局部变量；`*_once` 的语义由
-  `__jhp.includeOnce` 维护。文件不存在时 `include` 静默跳过，`require` 应改用字面量形式。
+  `__jhp.includeOnce` 维护，判重键是**解析后的路径**。文件不存在时 `include` 返回 0
+  （`require` 抛错）。
+- 两种形式的查找顺序一致：绝对路径 → 发起 include 的文件所在目录 → `jhp.include_path`
+  （`;` 分隔）→ 主脚本目录 → cwd。0.9.24 及以前，动态路径只按主脚本目录解析，
+  所以被包含文件里的 `include $x` 相对路径会走错。
 
 ## 常量
 

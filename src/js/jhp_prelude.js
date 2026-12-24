@@ -1318,6 +1318,44 @@
         return Math.floor(_wallToTs(Number(year), Number(mon), Number(day),
                                     Number(h), Number(mi), Number(s)));
     }
+    var _MON3 = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+                  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    function _monNum(name) {
+        return _MON3[String(name).toLowerCase().substring(0, 3)] || 0;
+    }
+    /* wall-clock fields of a date string, in the configured zone.  The old
+       fallback was Date.parse(), which reads the *host* timezone: the same
+       template produced a different timestamp on a UTC build runner and on a
+       +08 workstation.  Everything now goes through _wallToTs(). */
+    function _parseWall(s) {
+        var m;
+        var t = '(?:[ t](\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?';
+        if ((m = s.match(new RegExp('^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})' + t + '$'))))
+            return [ +m[1], +m[2], +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0) ];
+        if ((m = s.match(new RegExp('^(\\d{4})(\\d{2})(\\d{2})' +
+                                    '(?:(\\d{2})(\\d{2})(\\d{2}))?$'))))
+            return [ +m[1], +m[2], +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0) ];
+        /* slashed short dates are month/day/year, like PHP */
+        if ((m = s.match(new RegExp('^(\\d{1,2})/(\\d{1,2})/(\\d{4})' + t + '$'))))
+            return [ +m[3], +m[1], +m[2], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0) ];
+        if ((m = s.match(new RegExp('^(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})' + t + '$'))))
+            return [ +m[3], +m[2], +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0) ];
+        /* "5 Mar 2026", "Mar 5 2026", "Mar 5, 2026", optionally with a time */
+        if ((m = s.match(new RegExp('^(\\d{1,2})[ -]([a-z]{3,})[ -](\\d{4})' + t + '$')))) {
+            if (!_monNum(m[2])) return null;
+            return [ +m[3], _monNum(m[2]), +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0) ];
+        }
+        if ((m = s.match(new RegExp('^([a-z]{3,})\\.?\\s+(\\d{1,2}),?\\s+(\\d{4})' + t + '$')))) {
+            if (!_monNum(m[1])) return null;
+            return [ +m[3], _monNum(m[1]), +m[2], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0) ];
+        }
+        /* a bare time means today */
+        if ((m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/))) {
+            var p = _dateParts(Math.floor(Date.now() / 1000), false);
+            return [ p.Y, p.m, p.d, +m[1], +m[2], +(m[3] || 0) ];
+        }
+        return null;
+    }
     function strtotime(text, now) {
         var base = now === undefined ? Math.floor(Date.now() / 1000) : Math.floor(Number(now));
         var s = String(text).trim().toLowerCase();
@@ -1344,8 +1382,9 @@
             while ((rm = rel.exec(rest)) !== null) t2 += parseInt(rm[1], 10) * unitMs[rm[2]];
             return Math.floor(t2 / 1000);
         }
-        var t = Date.parse(text);
-        return isNaN(t) ? false : Math.floor(t / 1000);
+        var w = _parseWall(s);
+        if (w) return Math.floor(_wallToTs(w[0], w[1], w[2], w[3], w[4], w[5]));
+        return false;
     }
     /* [base] shifted by [days] expressed as wall-clock fields, so "tomorrow"
        keeps the same local time across a DST change */
@@ -1622,15 +1661,25 @@
     function get_loaded_extensions() { return Array.isArray(G.__jhp_extensions) ? G.__jhp_extensions.slice() : []; }
     function flush_() { J.flush(); }
 
-    /* runtime include (only used for dynamic paths; literal ones are inlined) */
-    function include_(path) { return J.include(String(path)) ? 1 : 0; }
-    function include_once_(path) { return include_(path); }
-    function require_(path) {
-        var r = include_(path);
+    /* runtime include (only used for dynamic paths; literal ones are inlined).
+       [from] is the file holding the include statement, so both forms resolve
+       the same way: including file -> include_path -> main script. */
+    function include_(path, from) {
+        return J.include(String(path), from ? String(from) : '') ? 1 : 0;
+    }
+    function include_once_(path, from) {
+        return J.include(String(path), from ? String(from) : '', 1) ? 1 : 0;
+    }
+    function require_(path, from) {
+        var r = include_(path, from);
         if (!r) throw new Error('require(): failed opening required \'' + path + '\'');
         return r;
     }
-    function require_once_(path) { return require_(path); }
+    function require_once_(path, from) {
+        var r = include_once_(path, from);
+        if (!r) throw new Error('require(): failed opening required \'' + path + '\'');
+        return r;
+    }
 
     /* ------------------------------------------------------------------ */
     /* boot: build superglobals                                           */
@@ -1695,14 +1744,14 @@
     /* ------------------------------------------------------------------ */
     /* shutdown: flush buffers, persist sessions                          */
     /* ------------------------------------------------------------------ */
-    var onceSeen = {};
-    function include_once(path) {
-        var k = String(path);
-        if (onceSeen[k]) return true;
-        onceSeen[k] = 1;
-        return J.include(k);
+    /* one registry for both forms: the runtime keys include_once on the
+       resolved path, so "a/inc.jhp" and "./inc.jhp" are the same file */
+    function include_once(path) { return J.include(String(path), '', 1) ? true : false; }
+    function require_once(path) {
+        if (!include_once(path))
+            throw new Error('require_once(): failed opening required \'' + path + '\'');
+        return true;
     }
-    function require_once(path) { return include_once(path); }
     J.includeOnce = include_once;
 
     var shutdownFns = [];
@@ -2956,7 +3005,7 @@
         };
     }
     function cal_days_in_month(cal, month, year) {
-        return new Date(Number(year), Number(month), 0).getDate();
+        return _dim(Number(year), Number(month));
     }
 
     /* ---- filesystem -------------------------------------------------- */

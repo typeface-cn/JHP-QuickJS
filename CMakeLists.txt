@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.24 LANGUAGES C)
+project(jhp VERSION 0.9.25 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -466,6 +466,27 @@ if(JHP_BUILD_TESTS)
         PASS_REGULAR_EXPRESSION "&lt;script&gt;alert")
     add_test(NAME cli_deep_include COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/deep/main.jhp)
     set_tests_properties(cli_deep_include PROPERTIES PASS_REGULAR_EXPRESSION "dyn include OK")
+
+    # 0.9.25: the line map lives on the request, so a disabled template cache
+    # still reports the template's own file and line, not the generated one
+    add_test(NAME cli_nocache_lines COMMAND jhp -c ${CMAKE_CURRENT_SOURCE_DIR}/tests/ini/nocache.ini
+                                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/nocache/main.jhp)
+    set_tests_properties(cli_nocache_lines PROPERTIES
+        PASS_REGULAR_EXPRESSION "thrower\\.jhp:3")
+
+    # a computed include resolves like a literal one: relative to the file that
+    # contains it, then jhp.include_path
+    add_test(NAME cli_include_dirs COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/incdirs/main.jhp)
+    set_tests_properties(cli_include_dirs PROPERTIES PASS_REGULAR_EXPRESSION "incdirs OK")
+
+    # inflate output cap (compressed input is bounded, the output is not)
+    add_test(NAME cli_zlib_limit COMMAND jhp -d zlib.max_output_size=64K
+                                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/limits.jhp)
+    set_tests_properties(cli_zlib_limit PROPERTIES PASS_REGULAR_EXPRESSION "limit OK")
+
+    # date.timezone drives strtotime(), not the host's TZ
+    add_test(NAME cli_timezone COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/tz.jhp)
+    set_tests_properties(cli_timezone PROPERTIES PASS_REGULAR_EXPRESSION "TZ OK")
     if(TARGET libjhp)
         find_package(Threads)
         add_executable(embed_threads tests/embed/embed_threads.c)
@@ -532,6 +553,17 @@ if(JHP_BUILD_TESTS)
         add_test(NAME cgi_hello COMMAND jhp-cgi -f ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello.jhp)
         set_tests_properties(cgi_hello PROPERTIES
             PASS_REGULAR_EXPRESSION "Hello, JHP")
+        if(Python3_Interpreter_FOUND)
+            # a body above jhp.post_max_size is refused with 413 instead of
+            # being truncated and executed
+            add_test(NAME cgi_post_limit
+                     COMMAND ${Python3_EXECUTABLE}
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tools/post_limit_smoke.py
+                             $<TARGET_FILE:jhp-cgi>
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/body.jhp)
+            set_tests_properties(cgi_post_limit PROPERTIES
+                PASS_REGULAR_EXPRESSION "OK: oversized POST rejected")
+        endif()
     endif()
     get_property(_jhp_tests DIRECTORY PROPERTY TESTS)
     foreach(_t ${_jhp_tests})

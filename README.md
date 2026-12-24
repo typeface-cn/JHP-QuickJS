@@ -281,10 +281,16 @@ JHP_EXT_ENTRY(my_module)
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `extension_dir` | `ext` | 扩展 DLL 目录 |
-| `include_path` | `.` | `include` 查找路径，`;` 分隔 |
+| `include_path` | `.` | `include` 查找路径，`;` 分隔；字面量和动态 include 同一套顺序：
+  绝对路径 → 发起 include 的文件所在目录 → 本键 → 主脚本目录 → cwd |
 | `max_execution_time` | `30` | 秒，0 表示不限制；靠 QuickJS 中断回调实现 |
 | `display_errors` / `log_errors` / `error_log` | `On/On/空` | 错误展示与落盘 |
 | `template.cache` / `compile.check_mtime` | `On/On` | 编译缓存 |
+| `post_max_size` | `64M` | 请求体上限（含 multipart 上传）；CGI/FPM 超限回 413，Apache 回 413 |
+| `zlib.max_output_size` | `64M` | `gzuncompress`/`gzinflate`/`gzdecode` 的解压输出上限 |
+| `http.max_response_size` | `32M` | `httpFetch`/`file_get_contents` 的响应体上限 |
+| `memory_limit` | `128M` | 只约束 JS 堆；上面三个键约束 C 侧缓冲 |
+| `date.timezone` | 空（=UTC） | `date()`/`strtotime()` 用的时区，与本机 TZ 无关 |
 | `session.save_path` | 空（用临时目录） | 文件型 session |
 | `apcu.shm_size` | `2M` | 共享内存段大小 |
 

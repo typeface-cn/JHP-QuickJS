@@ -105,7 +105,7 @@ JHP_EMBED_API void jhp_result_free(jhp_result *result);
 /** Releases the engine and the calling thread's QuickJS runtime. */
 JHP_EMBED_API void jhp_engine_free(jhp_engine *engine);
 
-/** Version of the embedded engine, e.g. "JHP 0.9.24 (QuickJS)". */
+/** Version of the embedded engine, e.g. "JHP 0.9.25 (QuickJS)". */
 JHP_EMBED_API const char *jhp_engine_version(void);
 
 /** 1 when the engine finished start-up, 0 otherwise. */

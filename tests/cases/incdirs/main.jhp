@@ -1,0 +1,8 @@
+<?js
+$p = 'sub/mid.jhp';
+include $p;
+ini_set('include_path', __DIR__ . '/lib');
+$q = 'from_path.jhp';
+include $q;
+echo "incdirs OK\n";
+?>

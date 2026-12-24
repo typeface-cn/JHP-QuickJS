@@ -147,6 +147,7 @@ typedef struct {
     int bitcnt;
     unsigned char *out;
     size_t outlen, outcap;
+    size_t maxout;              /* jhp.zlib.max_output_size, 0 = unlimited */
     int err;
 } inf_state;
 
@@ -173,6 +174,13 @@ static int inf_bits(inf_state *s, int need)
 
 static int inf_put(inf_state *s, unsigned char b)
 {
+    /* a small compressed body can expand without bound: a few hundred bytes
+       of deflate data expands to gigabytes.  Cap the output so a hostile or
+       corrupt stream cannot exhaust memory. */
+    if (s->maxout && s->outlen >= s->maxout) {
+        s->err = 1;
+        return -1;
+    }
     if (s->outlen == s->outcap) {
         size_t ncap = s->outcap ? s->outcap * 2 : 8192;
         unsigned char *n = (unsigned char *)realloc(s->out, ncap);
@@ -411,9 +419,13 @@ static int inflate_raw(const unsigned char *in, size_t inlen, unsigned char **ou
     inf_state s;
     int last = 0, rc = 0;
 
+    long long limit = jhp_ini_get_size("jhp.zlib.max_output_size",
+                                       64LL * 1024 * 1024);
+
     memset(&s, 0, sizeof(s));
     s.in = in;
     s.inlen = inlen;
+    s.maxout = limit > 0 ? (size_t)limit : 0;
     while (!last) {
         int type;
         last = inf_bits(&s, 1);
@@ -434,6 +446,9 @@ static int inflate_raw(const unsigned char *in, size_t inlen, unsigned char **ou
             break;
     }
     if (rc != 0 || s.err) {
+        if (s.maxout && s.outlen >= s.maxout)
+            jhp_log(JHP_LOG_WARN, "inflate: output exceeds jhp.zlib.max_output_size (%lu bytes)",
+                    (unsigned long)s.maxout);
         free(s.out);
         return -1;
     }

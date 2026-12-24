@@ -49,6 +49,10 @@ static const char *reason_for(int code)
     case 403: return "Forbidden";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
+    case 413: return "Request Entity Too Large";
+    case 414: return "Request URI Too Long";
+    case 431: return "Request Header Fields Too Large";
+    case 501: return "Not Implemented";
     case 500: return "Internal Server Error";
     case 502: return "Bad Gateway";
     case 503: return "Service Unavailable";
@@ -118,24 +122,38 @@ static int cgi_flush(void *ud)
     return 0;
 }
 
-static void read_stdin_body(jhp_request *r)
+/* 0 = nothing to read, 1 = body stored, 413 = larger than jhp.post_max_size */
+static int read_stdin_body(jhp_request *r)
 {
-    size_t total = 0, got;
+    size_t total = 0, got, left;
     char *body = NULL;
     const char *cl = jhp_request_env(r, "CONTENT_LENGTH");
+    long long limit = jhp_ini_get_size("jhp.post_max_size", 64LL * 1024 * 1024);
 
     if (cl && *cl)
-        total = (size_t)strtoul(cl, NULL, 10);
+        total = (size_t)strtoull(cl, NULL, 10);
     if (total == 0)
-        return;
-    if (total > 64u * 1024u * 1024u)
-        total = 64u * 1024u * 1024u;
+        return 0;
+    if (limit > 0 && total > (size_t)limit) {
+        /* drain so the caller sees a complete request, then refuse it: the
+           body used to be silently truncated and executed */
+        char sink[8192];
+        left = total;
+        while (left) {
+            size_t want = left > sizeof(sink) ? sizeof(sink) : left;
+            if (fread(sink, 1, want, stdin) != want)
+                break;
+            left -= want;
+        }
+        return 413;
+    }
     body = (char *)malloc(total);
     if (!body)
-        return;
+        return 0;
     got = fread(body, 1, total, stdin);
     jhp_request_set_body(r, body, got);
     free(body);
+    return 1;
 }
 
 #ifdef _WIN32
@@ -230,7 +248,23 @@ int main(int argc, char **argv)
             return 0;
         }
         jhp_request_set_env(r, "SCRIPT_FILENAME", file);
-        read_stdin_body(r);
+        if (read_stdin_body(r) == 413) {
+            char msg[160];
+            int n;
+            cgi_status(&ctx, 413);
+            cgi_header(&ctx, "Content-Type", "text/plain; charset=UTF-8");
+            n = snprintf(msg, sizeof(msg),
+                         "POST Content-Length exceeds jhp.post_max_size (%s)\n",
+                         jhp_ini_get("jhp.post_max_size", "64M"));
+            if (n > 0)
+                cgi_write(&ctx, msg, (size_t)n);
+            cgi_flush(&ctx);
+            jhp_request_end(r);
+            free(file);
+            free(ctx.headers.data);
+            jhp_shutdown();
+            return 0;
+        }
         rc = jhp_request_execute(r, file);
         if (rc != 0 && jhp_request_error(r))
             fprintf(stderr, "jhp-cgi: %s\n", jhp_request_error(r));

@@ -1,0 +1,6 @@
+A
+B
+C
+<?js
+include 'thrower.jhp';
+?>

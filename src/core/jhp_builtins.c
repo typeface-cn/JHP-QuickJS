@@ -330,14 +330,18 @@ static JSValue js_multipart(JSContext *ctx, JSValueConst this_val, int argc, JSV
 }
 
 /* ------------------------------------------------------------------ */
-/* runtime include                                                     */
-/* ------------------------------------------------------------------ */
+/* runtime include: __jhp.include(path[, fromFile[, once]]).
+   [fromFile] is the file that contains the include statement (the compiler
+   passes it), so a computed path resolves exactly like a literal one.
+   Returns the resolved path on success, 0 when the file is missing. */
 static JSValue js_include(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     jhp_request *r = req_of(ctx);
     const char *path;
+    const char *from = NULL;
     char *full;
-    int ok;
+    int ok, once = 0;
+    JSValue ret;
 
     (void)this_val;
     if (!r || argc < 1)
@@ -345,36 +349,52 @@ static JSValue js_include(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     path = JS_ToCString(ctx, argv[0]);
     if (!path)
         return JS_EXCEPTION;
-    if (jhp_path_is_abs(path)) {
-        full = jhp_xstrdup(path);
-    } else {
-        const char *base = r->script_dir;
-        full = base ? jhp_path_join(base, path) : jhp_xstrdup(path);
+    if (argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) {
+        from = JS_ToCString(ctx, argv[1]);
+        if (!from) {
+            JS_FreeCString(ctx, path);
+            return JS_EXCEPTION;
+        }
     }
+    if (argc > 2)
+        once = JS_ToBool(ctx, argv[2]) > 0;
+    full = jhp_resolve_include(r, path, from);
     JS_FreeCString(ctx, path);
+    if (from)
+        JS_FreeCString(ctx, from);
     if (!full)
-        return JS_EXCEPTION;
+        return JS_NewInt32(ctx, 0);
+    if (once && !jhp_request_mark_included(r, full)) {
+        ret = JS_NewString(ctx, full);   /* already pulled in, report success */
+        free(full);
+        return ret;
+    }
     if (r->include_depth >= JHP_MAX_INCLUDE_DEPTH) {
         free(full);
         return jhp_throw(ctx, "include nesting too deep");
     }
     if (!jhp_path_is_file(full)) {
-        JSValue v = JS_NewInt32(ctx, 0);
         free(full);
-        return v;
+        return JS_NewInt32(ctx, 0);
     }
     r->include_depth++;
     ok = jhp_run_file(r, full, 1) == 0;
     r->include_depth--;
-    free(full);
     if (r->exit_code >= 0) {
         /* exit()/die() inside an included file has to unwind the caller too */
         JSValue o = JS_NewObject(ctx);
+        free(full);
         JS_SetPropertyStr(ctx, o, "__jhpExit", JS_TRUE);
         JS_SetPropertyStr(ctx, o, "code", JS_NewInt32(ctx, r->exit_code));
         return JS_Throw(ctx, o);
     }
-    return JS_NewInt32(ctx, ok ? 1 : 0);
+    if (!ok) {
+        free(full);
+        return JS_NewInt32(ctx, 0);
+    }
+    ret = JS_NewString(ctx, full);
+    free(full);
+    return ret;
 }
 
 static JSValue js_memory(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)

@@ -17,11 +17,6 @@
 /* ------------------------------------------------------------------ */
 /* compile cache                                                       */
 /* ------------------------------------------------------------------ */
-typedef struct {
-    int   gen_start;    /* 1-based generated line where the file's line 1 starts */
-    char *path;
-} jhp_map_seg;
-
 typedef struct cache_entry {
     char          *path;
     int64_t        mtime;
@@ -243,6 +238,70 @@ int jhp_compile_map_line(const char *path, int gen_line, char **out_path, int *o
     }
     jhp_unlock();
     return 0;
+}
+
+/* remember a compiled unit's line map on the request itself: with
+   jhp.template.cache=0 there is no cache entry, and an error inside the
+   template then used to be reported at the generated line */
+void jhp_request_map_set(jhp_request *r, const char *path, const jhp_map_seg *segs,
+                         int nsegs)
+{
+    jhp_src_map *m;
+    int i;
+
+    if (!r || !path || !segs || nsegs <= 0)
+        return;
+    for (m = r->src_maps; m; m = m->next) {
+        if (!strcmp(m->path, path))
+            break;
+    }
+    if (!m) {
+        m = (jhp_src_map *)calloc(1, sizeof(*m));
+        if (!m)
+            return;
+        m->path = jhp_xstrdup(path);
+        m->next = r->src_maps;
+        r->src_maps = m;
+    }
+    for (i = 0; i < m->nsegs; i++)
+        free(m->segs[i].path);
+    free(m->segs);
+    m->segs = (jhp_map_seg *)calloc((size_t)nsegs, sizeof(jhp_map_seg));
+    if (!m->segs) {
+        m->nsegs = 0;
+        return;
+    }
+    for (i = 0; i < nsegs; i++) {
+        m->segs[i].gen_start = segs[i].gen_start;
+        m->segs[i].path = jhp_xstrdup(segs[i].path);
+    }
+    m->nsegs = nsegs;
+}
+
+int jhp_map_line(jhp_request *r, const char *path, int gen_line, char **out_path,
+                 int *out_line)
+{
+    jhp_src_map *m;
+    int best = -1, i;
+
+    if (out_path)
+        *out_path = NULL;
+    if (out_line)
+        *out_line = gen_line;
+    for (m = r ? r->src_maps : NULL; m; m = m->next) {
+        if (strcmp(m->path, path))
+            continue;
+        for (i = 0; i < m->nsegs; i++) {
+            if (m->segs[i].gen_start <= gen_line)
+                best = i;
+        }
+        if (best >= 0 && out_path && out_line) {
+            *out_path = jhp_xstrdup(m->segs[best].path);
+            *out_line = gen_line - m->segs[best].gen_start + 1;
+        }
+        return 0;
+    }
+    return jhp_compile_map_line(path, gen_line, out_path, out_line);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1556,6 +1615,11 @@ static int rewrite_dyn_include(cstate *cs, const char *code, size_t chunk, size_
     if (compile_code(cs, code + j, expr_end - j, from,
                      line0 + count_nl(code, j)) != 0)
         return -1;
+    /* tell the runtime which file asked, so a computed path resolves the same
+       way a literal one does (relative to the including file, not the entry
+       script) */
+    emit_s(cs, ", ");
+    emit_js_string(cs, from ? from : "");
     emit_s(cs, ");");
     *pi = e;
     return 1;
@@ -2465,51 +2529,9 @@ static int code_ends_in_line_comment(const char *code, size_t len)
 /* ------------------------------------------------------------------ */
 static char *resolve_include(jhp_request *r, const char *from, const char *inc)
 {
-    char *candidate;
-
-    if (jhp_path_is_abs(inc)) {
-        if (jhp_path_is_file(inc))
-            return jhp_path_normalize(inc);
-        return NULL;
-    }
-    {
-        char *dir = jhp_path_dirname(from);
-        candidate = jhp_path_join(dir, inc);
-        free(dir);
-        if (candidate && jhp_path_is_file(candidate)) {
-            char *norm = jhp_path_normalize(candidate);
-            free(candidate);
-            return norm;
-        }
-        free(candidate);
-    }
-    {
-        const char *ip = jhp_ini_get("jhp.include_path", ".");
-        char *copy = jhp_xstrdup(ip), *tok = copy;
-        char sep = ';';
-#ifndef _WIN32
-        sep = ':';
-#endif
-        while (tok && *tok) {
-            char *next = strchr(tok, sep);
-            if (next)
-                *next++ = '\0';
-            if (*tok) {
-                candidate = jhp_path_join(tok, inc);
-                if (candidate && jhp_path_is_file(candidate)) {
-                    char *norm = jhp_path_normalize(candidate);
-                    free(candidate);
-                    free(copy);
-                    return norm;
-                }
-                free(candidate);
-            }
-            tok = next;
-        }
-        free(copy);
-    }
-    (void)r;
-    return NULL;
+    /* one lookup order for literal and computed includes: absolute, the file
+       doing the include, jhp.include_path, the main script, the cwd */
+    return jhp_resolve_include(r, inc, from);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2962,6 +2984,8 @@ int jhp_compile_snippet(jhp_request *r, const char *code, size_t len, const char
     rc = compile_code(&cs, code, len, origin ? origin : "snippet", 1);
     if (rc == 0)
         jhp_buf_append(out, "\n})();", 6);
+    if (rc == 0 && cs.nsegs > 0)
+        jhp_request_map_set(r, origin ? origin : "snippet", cs.segs, cs.nsegs);
 
     {
         int i;
@@ -2991,6 +3015,9 @@ int jhp_compile_template(jhp_request *r, const char *path, jhp_buf *out, char *e
 
     if (rc == 0 && cs.nsegs > 0) {
         cache_entry *e;
+        /* the request keeps its own map: jhp.template.cache=0 must not turn
+           template line numbers into generated ones */
+        jhp_request_map_set(r, path, cs.segs, cs.nsegs);
         jhp_lock();
         e = cache_find(path);
         if (e) {

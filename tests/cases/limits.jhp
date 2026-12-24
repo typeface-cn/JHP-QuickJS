@@ -1,0 +1,14 @@
+<?js
+/*
+ * limits.jhp - a small compressed body may expand without bound; jhp.zlib
+ * .max_output_size caps the inflate output (run with 64K by the test).
+ */
+var big = '';
+for (var i = 0; i < 4096; i++) big += 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+var z = gzcompress(big, 9);
+var out = gzuncompress(z);
+if (out !== false && out.length !== big.length) throw new Error('limits: wrong inflate');
+if (gzuncompress(gzcompress('hello world')) !== 'hello world')
+    throw new Error('limits: small inflate broken');
+echo out === false ? "limit OK\n" : "limit OK (under cap)\n";
+?>

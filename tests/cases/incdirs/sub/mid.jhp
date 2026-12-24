@@ -1,0 +1,4 @@
+<?js
+$inner = '../leaf.jhp';
+include $inner;
+?>
