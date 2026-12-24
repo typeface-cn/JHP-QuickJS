@@ -78,8 +78,9 @@
     /* ------------------------------------------------------------------ */
     /* types                                                              */
     /* ------------------------------------------------------------------ */
-    function is_object(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
-    function is_function(v) { return typeof v === 'function'; }
+    /* is_callable also resolves PHP's string spellings ("f", "Cls::m") via
+       the per-request function registry; everything else about types is
+       plain JS (typeof, Array.isArray, Number.isInteger, v == null). */
     function is_callable(v) {
         if (typeof v === 'function') return true;
         if (typeof v === 'string') {
@@ -101,54 +102,6 @@
         if (typeof v !== 'string') return false;
         return v.trim() !== '' && !isNaN(Number(v));
     }
-    function is_scalar(v) {
-        return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
-    }
-    function gettype(v) {
-        if (v === null || v === undefined) return 'NULL';
-        if (Array.isArray(v)) return 'array';
-        if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'double';
-        if (typeof v === 'boolean') return 'boolean';
-        if (typeof v === 'string') return 'string';
-        return 'object';
-    }
-    function intval(v, base) {
-        if (typeof v === 'number') return v < 0 ? Math.ceil(v) : Math.floor(v);
-        if (typeof v === 'boolean') return v ? 1 : 0;
-        if (v === null || v === undefined) return 0;
-        var s = String(v).replace(/^\s+/, '');
-        if (!base) {
-            var m = s.match(/^([+-]?)(0[xX][0-9a-fA-F]+|0[bB][01]+)/);
-            if (m) {
-                var sign = m[1] === '-' ? -1 : 1;
-                var n0 = /^0[xX]/.test(m[2]) ? parseInt(m[2].substr(2), 16)
-                                             : parseInt(m[2].substr(2), 2);
-                return sign * n0;
-            }
-            base = 10;                     /* "012" is 12 since PHP 7 */
-        }
-        if (base === 16) s = s.replace(/^([+-]?)0[xX]/, '$1');
-        var n = parseInt(s, base);
-        return isNaN(n) ? 0 : n;
-    }
-    function floatval(v) {
-        if (typeof v === 'number') return v;
-        var n = parseFloat(String(v));
-        return isNaN(n) ? 0 : n;
-    }
-    function strval(v) { return v === null || v === undefined ? '' : String(v); }
-    function boolval(v) {
-        if (v === null || v === undefined || v === false) return false;
-        if (typeof v === 'number') return v !== 0;
-        if (typeof v === 'string') return v !== '' && v !== '0';
-        if (typeof v === 'object') return Object.keys(v).length > 0;
-        return true;
-    }
-    function settype(obj, key, type) {
-        obj[key] = type === 'integer' ? intval(obj[key]) : type === 'float' ? floatval(obj[key])
-            : type === 'string' ? strval(obj[key]) : type === 'boolean' ? !!obj[key] : obj[key];
-        return true;
-    }
 
     function isset() {
         for (var i = 0; i < arguments.length; i++) {
@@ -168,83 +121,16 @@
     /* ------------------------------------------------------------------ */
     /* strings                                                            */
     /* ------------------------------------------------------------------ */
-    function strlen(s) {
+    /* Everything String.prototype already covers (length, indexOf,
+       lastIndexOf, slice/substr, replaceAll, toLowerCase/toUpperCase,
+       trim/trimStart/trimEnd, split, join, repeat, padStart/padEnd,
+       includes/startsWith/endsWith, fromCharCode, charCodeAt) is used
+       directly; the helpers here are the pieces JS does not have. */
+    /* UTF-8 byte count of a string (the C side counts bytes too) */
+    function byteLength(s) {
         if (s === null || s === undefined) return 0;
         return J.byteLength ? J.byteLength(String(s)) : String(s).length;
     }
-    function substr(s, start, len) {
-        s = String(s === null || s === undefined ? '' : s);
-        if (start < 0) start = Math.max(0, s.length + start);
-        if (len === undefined || len === null) return s.substring(start);
-        if (len < 0) return s.substring(start, Math.max(start, s.length + len));
-        return s.substr(start, len);
-    }
-    function strpos(hay, needle, offset) {
-        var i = String(hay).indexOf(String(needle), offset || 0);
-        return i < 0 ? false : i;
-    }
-    function stripos(hay, needle, offset) {
-        var i = String(hay).toLowerCase().indexOf(String(needle).toLowerCase(), offset || 0);
-        return i < 0 ? false : i;
-    }
-    function strrpos(hay, needle) {
-        var i = String(hay).lastIndexOf(String(needle));
-        return i < 0 ? false : i;
-    }
-    function strstr(hay, needle, before) {
-        var s = String(hay), n = String(needle);
-        var i = s.indexOf(n);
-        if (i < 0) return false;
-        return before ? s.substring(0, i) : s.substring(i);
-    }
-    function str_ireplace(search, replace, subject) {
-        var s = String(subject);
-        var re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-        return s.replace(re, String(replace));
-    }
-    /* str_replace($search, $replace, $subject, &$count): all four accept arrays
-       on the search/replace side and subject may be an array of strings */
-    function str_replace(search, replace, subject, count) {
-        var searches = Array.isArray(search) ? search : [search];
-        var repls = Array.isArray(replace) ? replace : [replace];
-        var n = 0;
-        function one(sub) {
-            var s = String(sub), i, pat, rep, out, from, at;
-            for (i = 0; i < searches.length; i++) {
-                pat = String(searches[i]);
-                if (pat === '') continue;          /* PHP skips the empty needle */
-                rep = repls.length === 1 ? String(repls[0]) :
-                      (repls[i] === undefined ? '' : String(repls[i]));
-                out = '';
-                from = 0;
-                while ((at = s.indexOf(pat, from)) >= 0) {
-                    out += s.slice(from, at) + rep;
-                    from = at + pat.length;
-                    n++;
-                }
-                s = out + s.slice(from);
-            }
-            return s;
-        }
-        var res = Array.isArray(subject) ? subject.map(one) : one(subject);
-        if (count && typeof count === 'object') count.value = n;
-        return res;
-    }
-    function str_pad(s, len, pad, type) {
-        s = String(s); pad = pad === undefined ? ' ' : String(pad);
-        if (s.length >= len) return s;
-        var need = len - s.length, fill = '';
-        while (fill.length < need) fill += pad;
-        fill = fill.substr(0, need);
-        if (type === 'STR_PAD_LEFT' || type === 0) return fill + s;
-        if (type === 'STR_PAD_BOTH' || type === 2) {
-            var l = Math.floor(need / 2);
-            return fill.substr(0, l) + s + fill.substr(0, need - l);
-        }
-        return s + fill;
-    }
-    function strtolower(s) { return String(s).toLowerCase(); }
-    function strtoupper(s) { return String(s).toUpperCase(); }
     /* PHP folds the first *byte*, so a multi-byte lead is left alone */
     function ucfirst(s) {
         s = String(s);
@@ -258,56 +144,6 @@
     }
     function ucwords(s) {
         return String(s).replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); });
-    }
-    function trim(s, chars) {
-        if (chars === undefined) return String(s).trim();
-        var set = String(chars).split('');
-        var r = String(s), i = 0, j = r.length;
-        while (i < j && set.indexOf(r[i]) >= 0) i++;
-        while (j > i && set.indexOf(r[j - 1]) >= 0) j--;
-        return r.substring(i, j);
-    }
-    function ltrim(s, chars) {
-        if (chars === undefined) return String(s).replace(/^\s+/, '');
-        var set = String(chars).split(''), r = String(s), i = 0;
-        while (i < r.length && set.indexOf(r[i]) >= 0) i++;
-        return r.substring(i);
-    }
-    function rtrim(s, chars) {
-        if (chars === undefined) return String(s).replace(/\s+$/, '');
-        var set = String(chars).split(''), r = String(s), j = r.length;
-        while (j > 0 && set.indexOf(r[j - 1]) >= 0) j--;
-        return r.substring(0, j);
-    }
-    function explode(delim, s, limit) {
-        var str = String(s), d = String(delim);
-        if (d === '') return [str];
-        var parts = str.split(d);
-        if (limit === undefined || limit === null || limit === 0) return parts;
-        if (limit > 0) {
-            if (parts.length <= limit) return parts;
-            var head = parts.slice(0, limit - 1);
-            head.push(parts.slice(limit - 1).join(d));   /* PHP keeps the tail whole */
-            return head;
-        }
-        var n = parts.length + limit;
-        return n <= 0 ? [] : parts.slice(0, n);
-    }
-    function implode(glue, arr) {
-        if (arr === undefined) { arr = glue; glue = ''; }
-        if (!Array.isArray(arr)) arr = Object.keys(arr || {}).map(function (k) { return arr[k]; });
-        return arr.join(String(glue));
-    }
-    function strrev(s) { return String(s).split('').reverse().join(''); }
-    function str_split(s, n) {
-        s = String(s); n = n || 1;
-        var r = [];
-        for (var i = 0; i < s.length; i += n) r.push(s.substr(i, n));
-        return r;
-    }
-    function substr_count(hay, needle) {
-        if (!needle) return 0;
-        return String(hay).split(String(needle)).length - 1;
     }
     function nl2br(s) { return String(s).replace(/\r\n|\r|\n/g, '<br />\n'); }
     function htmlspecialchars(s, flags, enc, doubleEncode) {
@@ -340,7 +176,6 @@
             });
     }
     function strip_tags(s) { return String(s).replace(/<[^>]*>/g, ''); }
-    function nl2br_ok() { return true; }
     /* UTF-8 byte view of a string: PHP's byte-oriented helpers need it. */
     function _u8bytes(s) {
         var out = [], str = String(s), i = 0;
@@ -467,6 +302,12 @@
     /* ------------------------------------------------------------------ */
     /* arrays                                                             */
     /* ------------------------------------------------------------------ */
+    /* PHP "arrays" are JS arrays (lists) or plain objects (maps).  Iteration
+       is for...of / for...in; map/filter/reduce/includes/slice/splice are
+       the native methods; Object.keys/values/entries cover the map side.
+       The helpers below are what JS does not have a builtin for. */
+    /* works on both shapes: list length or map key count (Object.keys().length
+       is the native spelling when the shape is known) */
     function count(v, mode) {
         if (v === null || v === undefined) return 0;
         if (typeof v !== 'object') return 1;
@@ -479,131 +320,6 @@
         }
         return n;
     }
-    function array_keys(o) {
-        if (Array.isArray(o)) return o.map(function (_, i) { return i; });
-        return Object.keys(o || {});
-    }
-    function array_values(o) {
-        if (Array.isArray(o)) return o.slice();
-        return Object.keys(o || {}).map(function (k) { return o[k]; });
-    }
-    function array_merge() {
-        var arrays = Array.prototype.slice.call(arguments);
-        if (arrays.every(Array.isArray)) {
-            var r = [];
-            arrays.forEach(function (a) { r = r.concat(a); });
-            return r;
-        }
-        var out = {};
-        arrays.forEach(function (a) {
-            Object.keys(a || {}).forEach(function (k) { out[k] = a[k]; });
-        });
-        return out;
-    }
-    /* PHP callables: a function, or a name ("strtoupper", "Cls::m") */
-    function _resolveCallable(cb) {
-        if (typeof cb === 'function') return cb;
-        var name = String(cb);
-        var at = name.indexOf('::');
-        if (at >= 0) {
-            var cls = String(cb).substring(0, at), meth = name.substring(at + 2);
-            var holder = G[cls] || userFuncs[cls];
-            var m = holder ? holder[meth] : undefined;
-            if (typeof m === 'function') return function () { return m.apply(holder, arguments); };
-        } else if (typeof userFuncs[name] === 'function') {
-            return userFuncs[name];
-        } else if (typeof G[name] === 'function') {
-            return G[name];
-        }
-        return function () { return null; };
-    }
-    function _valueAt(a, i) {
-        if (a === null || a === undefined) return undefined;
-        return Array.isArray(a) ? a[i] : a[String(i)];
-    }
-    function array_map(cb, arr) {
-        var fn = _resolveCallable(cb);
-        var lists = Array.prototype.slice.call(arguments, 1);
-        if (lists.length > 1) {
-            var n = 0, out = [];
-            lists.forEach(function (a) { n = Math.max(n, count(a)); });
-            for (var i = 0; i < n; i++) {
-                out.push(fn.apply(null, lists.map(function (a) { return _valueAt(a, i); })));
-            }
-            return out;
-        }
-        if (Array.isArray(arr)) return arr.map(function (v, i) { return fn(v, i); });
-        var o = {};
-        Object.keys(arr || {}).forEach(function (k) { o[k] = fn(arr[k], k); });
-        return o;
-    }
-    function array_filter(arr, cb, mode) {
-        var byKey = (mode & 2) === 2;
-        if (Array.isArray(arr)) {
-            return arr.filter(function (v, i) {
-                return cb ? (byKey ? cb(i) : cb(v, i)) : v;
-            });
-        }
-        var o = {};
-        Object.keys(arr || {}).forEach(function (k) {
-            var keep = cb ? (byKey ? cb(k) : cb(arr[k], k)) : arr[k];
-            if (keep) o[k] = arr[k];
-        });
-        return o;
-    }
-    function array_reduce(arr, cb, initial) {
-        var fn = _resolveCallable(cb);
-        var vals = Array.isArray(arr) ? arr
-            : Object.keys(arr || {}).map(function (k) { return arr[k]; });
-        var acc = initial, started = arguments.length > 2;
-        vals.forEach(function (v, i) {
-            if (!started) { acc = v; started = true; return; }
-            acc = fn(acc, v, i);
-        });
-        return acc;
-    }
-    function array_slice(arr, offset, len, preserve) {
-        var isArr = Array.isArray(arr);
-        var src = isArr ? arr : Object.keys(arr).map(function (k) { return arr[k]; });
-        var n = src.length, end;
-        if (offset < 0) offset = Math.max(0, n + offset);
-        else if (offset > n) offset = n;
-        /* PHP: a negative length stops that many elements before the end,
-           which is not what slice(offset, offset + len) does */
-        if (len === undefined || len === null) end = n;
-        else if (len < 0) end = Math.max(offset, n + len);
-        else end = Math.min(n, offset + len);
-        var r = src.slice(offset, end);
-        if (preserve && !isArr) {
-            var o = {}, keys = Object.keys(arr).slice(offset), i;
-            for (i = 0; i < r.length; i++) o[keys[i]] = r[i];
-            return o;
-        }
-        return r;
-    }
-    function in_array(needle, hay, strict) {
-        for (var i = 0; i < (hay || []).length; i++) {
-            if (strict ? hay[i] === needle : hay[i] == needle) return true;
-        }
-        return false;
-    }
-    function array_search(needle, hay, strict) {
-        for (var i = 0; i < (hay || []).length; i++) {
-            if (strict ? hay[i] === needle : hay[i] == needle) return i;
-        }
-        return false;
-    }
-    function array_sum(arr) {
-        return array_values(arr || {}).reduce(function (a, b) { return a + (Number(b) || 0); }, 0);
-    }
-    function array_unique(arr) {
-        var seen = {}, r = [];
-        (arr || []).forEach(function (v) {
-            var k = typeof v + ':' + String(v);
-            if (!seen[k]) { seen[k] = 1; r.push(v); }
-        });
-        return r;
-    }
     function array_flip(arr) {
         var o = {};
         (arr || []).forEach(function (v, i) { o[String(v)] = i; });
@@ -612,17 +328,6 @@
     function array_combine(keys, values) {
         var o = {};
         keys.forEach(function (k, i) { o[k] = values[i]; });
-        return o;
-    }
-    function array_fill(start, num, value) {
-        var i;
-        if (start === 0) {
-            var list = [];
-            for (i = 0; i < num; i++) list.push(value);
-            return list;
-        }
-        var o = {};
-        for (i = 0; i < num; i++) o[String(start + i)] = value;
         return o;
     }
     function array_fill_keys(keys, value) {
@@ -640,17 +345,6 @@
         if (a <= b) for (i = a; i <= b; i += step) r.push(i);
         else for (i = a; i >= b; i -= step) r.push(i);
         return r;
-    }
-    function array_key_exists(key, obj) { return obj !== null && obj !== undefined && key in obj; }
-    function array_reverse(arr, preserve) {
-        if (Array.isArray(arr) && !preserve) return arr.slice().reverse();
-        var o = {};
-        if (Array.isArray(arr)) {
-            for (var i = arr.length - 1; i >= 0; i--) o[String(i)] = arr[i];
-            return o;
-        }
-        Object.keys(arr || {}).reverse().forEach(function (k) { o[k] = arr[k]; });
-        return o;
     }
     function array_chunk(arr, size) {
         var r = [];
@@ -677,86 +371,13 @@
         }
         return (idx === null || idx === undefined) ? list : map;
     }
-    function sort(arr) {
-        if (Array.isArray(arr)) arr.sort(function (a, b) { return a > b ? 1 : a < b ? -1 : 0; });
-        return true;
-    }
-    function rsort(arr) { sort(arr); arr.reverse(); return true; }
-    function usort(arr, cb) { arr.sort(cb); return true; }
-    function ksort(obj) {
-        var keys = Object.keys(obj).sort(), o = {};
-        keys.forEach(function (k) { o[k] = obj[k]; });
-        Object.keys(obj).forEach(function (k) { delete obj[k]; });
-        keys.forEach(function (k) { obj[k] = o[k]; });
-        return true;
-    }
-    function array_walk(arr, cb) {
-        (arr || []).forEach(function (v, i) { cb(v, i); });
-        return true;
-    }
 
     /* ------------------------------------------------------------------ */
-    /* json / regex / url                                                 */
+    /* regex / url                                                        */
     /* ------------------------------------------------------------------ */
-    /* PHP's defaults differ from JSON.stringify: "/" and every non-ASCII code
-       unit are escaped unless the matching JSON_UNESCAPED_* flag is given, and
-       the *_HEX flags escape < > & ' " inside strings. */
-    function _json_string(s, flags) {
-        var out = '';
-        for (var i = 0; i < s.length; i++) {
-            var ch = s.charAt(i), c = s.charCodeAt(i);
-            if (ch === '"') { out += '\\"'; continue; }
-            if (ch === '\\') { out += '\\\\'; continue; }
-            if (ch === '\n') { out += '\\n'; continue; }
-            if (ch === '\r') { out += '\\r'; continue; }
-            if (ch === '\t') { out += '\\t'; continue; }
-            if (ch === '\f') { out += '\\f'; continue; }
-            if (ch === '\b') { out += '\\b'; continue; }
-            if (ch === '/') { out += (flags & 64) ? '/' : '\\/'; continue; }
-            if (ch === '<' && (flags & 1)) { out += '\\u003C'; continue; }
-            if (ch === '>' && (flags & 1)) { out += '\\u003E'; continue; }
-            if (ch === '&' && (flags & 2)) { out += '\\u0026'; continue; }
-            if (ch === "'" && (flags & 4)) { out += '\\u0027'; continue; }
-            if (c < 0x20) { out += '\\u' + ('000' + c.toString(16)).slice(-4); continue; }
-            if (c < 0x80) { out += ch; continue; }
-            if (flags & 256) { out += ch; continue; }
-            out += '\\u' + ('000' + c.toString(16)).slice(-4);
-        }
-        return '"' + out + '"';
-    }
-    function _json_emit(v, flags, depth) {
-        var pretty = (flags & 128) !== 0;
-        var pad = pretty ? '    '.repeat(depth + 1) : '';
-        var tail = pretty ? '\n' + '    '.repeat(depth) : '';
-        if (v === null || v === undefined) return 'null';
-        if (typeof v === 'boolean') return v ? 'true' : 'false';
-        if (typeof v === 'number') return isFinite(v) ? String(v) : '0';
-        if (typeof v === 'string') return _json_string(v, flags);
-        if (typeof v !== 'object') return 'null';
-        var isList = Array.isArray(v) && !(flags & 16);
-        var keys = isList ? null : Object.keys(v);
-        if (isList) {
-            if (!v.length) return '[]';
-            var items = v.map(function (x) { return _json_emit(x, flags, depth + 1); });
-            return pretty ? '[\n' + pad + items.join(',\n' + pad) + tail + ']'
-                          : '[' + items.join(',') + ']';
-        }
-        if (!keys.length) return '{}';
-        var rows = keys.map(function (k) {
-            return _json_string(String(k), flags) + (pretty ? ': ' : ':') +
-                   _json_emit(v[k], flags, depth + 1);
-        });
-        return pretty ? '{\n' + pad + rows.join(',\n' + pad) + tail + '}'
-                      : '{' + rows.join(',') + '}';
-    }
-    function json_encode(v, flags) {
-        if (typeof flags !== 'number') flags = 0;
-        try { return _json_emit(v, flags, 0); } catch (e) { return null; }
-    }
-    function json_decode(s, assoc) {
-        try { return JSON.parse(s); } catch (e) { return null; }
-    }
-
+    /* JSON is the native JSON object (JSON.stringify / JSON.parse); what
+       stays here is preg with PHP pattern syntax ("/.../i") plus the form
+       and URL helpers whose semantics differ from encodeURIComponent. */
     function phpPatternToRegExp(pattern, flags) {
         if (pattern instanceof RegExp) return pattern;
         var p = String(pattern);
@@ -2013,41 +1634,62 @@
     /* ------------------------------------------------------------------ */
     /* export                                                             */
     /* ------------------------------------------------------------------ */
+    /* The rule for what gets a global name: JHP code is JavaScript, so
+       everything JS already does natively is used the JS way (string
+       methods, array methods, Object.*, Math.*, JSON.*).  The functions
+       below are the PHP-corresponding functionality JavaScript does not
+       have: the response stream, PHP's array/object dual model, preg with
+       PHP pattern syntax, date() formatting, files, sessions, headers,
+       hashes, and the web/CLI runtime glue. */
     var api = {
+        /* output: JS has no response stream of its own */
         echo: echo, print: print,
         var_dump: var_dump, print_r: print_r, var_export: var_export,
         printf: printf, sprintf: sprintf, vprintf: printf,
         ob_start: ob_start, ob_get_clean: ob_get_clean, ob_get_contents: ob_get_contents,
         ob_get_level: ob_get_level, ob_end_clean: ob_end_clean, ob_end_flush: ob_end_flush,
         ob_flush: ob_flush, flush: flush_,
-        is_object: is_object, is_function: is_function, is_callable: is_callable,
-        is_numeric: is_numeric, is_scalar: is_scalar, isset: isset, empty: empty_,
-        gettype: gettype, intval: intval, floatval: floatval, doubleval: floatval,
-        strval: strval, boolval: boolval, settype: settype,
-        strlen: strlen, substr: substr, strpos: strpos, stripos: stripos, strrpos: strrpos,
-        strstr: strstr, str_ireplace: str_ireplace, str_replace: str_replace,
-        str_pad: str_pad, strtolower: strtolower,
-        strtoupper: strtoupper, ucfirst: ucfirst, lcfirst: lcfirst, ucwords: ucwords,
-        trim: trim, ltrim: ltrim, rtrim: rtrim, chop: rtrim,
-        explode: explode, implode: implode, join: implode, strrev: strrev, str_split: str_split,
-        substr_count: substr_count, nl2br: nl2br, htmlspecialchars: htmlspecialchars,
+        /* values: isset/empty/is_numeric have no JS counterpart */
+        isset: isset, empty: empty_, is_numeric: is_numeric, is_callable: is_callable,
+        /* strings: what String.prototype does not cover.  byteLength is the
+           UTF-8 byte count; the character count is plain ".length" */
+        byteLength: byteLength,
+        ucfirst: ucfirst, lcfirst: lcfirst, ucwords: ucwords,
+        nl2br: nl2br, htmlspecialchars: htmlspecialchars,
         htmlentities: htmlentities, html_entity_decode: html_entity_decode,
         strip_tags: strip_tags, bin2hex: bin2hex, hex2bin: hex2bin,
         number_format: number_format, wordwrap: wordwrap,
-        count: count, sizeof: count, array_keys: array_keys, array_values: array_values,
-        array_merge: array_merge, array_map: array_map, array_filter: array_filter,
-        array_reduce: array_reduce, array_slice: array_slice,
-        in_array: in_array, array_search: array_search, array_sum: array_sum,
-        array_unique: array_unique, array_flip: array_flip, array_combine: array_combine,
-        array_fill: array_fill, array_fill_keys: array_fill_keys, range: range,
-        array_key_exists: array_key_exists, array_reverse: array_reverse,
-        array_chunk: array_chunk, array_column: array_column, sort: sort, rsort: rsort,
-        usort: usort, ksort: ksort, array_walk: array_walk,
-        json_encode: json_encode, json_decode: json_decode,
+        quotemeta: quotemeta, levenshtein: levenshtein, similar_text: similar_text,
+        soundex: soundex, metaphone: metaphone,
+        strtr: strtr, chunk_split: chunk_split, strpbrk: strpbrk,
+        strspn: strspn, strcspn: strcspn, addcslashes: addcslashes,
+        stripcslashes: stripcslashes, strnatcmp: strnatcmp, strnatcasecmp: strnatcasecmp,
+        count_chars: count_chars, str_getcsv: str_getcsv, str_word_count: str_word_count,
+        addslashes: addslashes, stripslashes: stripslashes,
+        /* arrays: JS arrays and plain objects both stand in for PHP arrays.
+           These are the pieces Array.prototype / Object do not already give
+           you; map/filter/reduce/includes/... stay native. */
+        count: count, range: range,
+        array_flip: array_flip, array_combine: array_combine,
+        array_fill_keys: array_fill_keys, array_chunk: array_chunk,
+        array_column: array_column, array_pad: array_pad, array_rand: array_rand,
+        array_diff: array_diff, array_intersect: array_intersect,
+        array_diff_key: array_diff_key, array_diff_assoc: array_diff_assoc,
+        array_intersect_key: array_intersect_key, array_intersect_assoc: array_intersect_assoc,
+        array_merge_recursive: array_merge_recursive,
+        array_replace_recursive: array_replace_recursive,
+        array_walk_recursive: array_walk_recursive, array_multisort: array_multisort,
+        array_count_values: array_count_values,
+        shuffle: shuffle, ksort: ksort, krsort: krsort, asort: asort, arsort: arsort,
+        uasort: uasort, uksort: uksort,
+        /* regex: PHP pattern syntax ("/.../i") and match out-params */
         preg_match: preg_match, preg_match_all: preg_match_all, preg_replace: preg_replace,
-        preg_split: preg_split, preg_quote: preg_quote,
+        preg_replace_callback: preg_replace_callback, preg_split: preg_split,
+        preg_quote: preg_quote, preg_grep: preg_grep, preg_last_error: preg_last_error,
+        /* URL: form semantics that differ from encodeURIComponent */
         urlencode: urlencode, urldecode: urldecode, http_build_query: http_build_query,
         parse_url: parse_url, parse_str: parse_str,
+        /* filesystem: no JS equivalent */
         file_get_contents: file_get_contents, file_put_contents: file_put_contents,
         file_exists: file_exists, is_file: is_file, is_dir: is_dir, filesize: filesize,
         filemtime: filemtime, unlink: unlink, rename: rename, copy: copy, mkdir: mkdir,
@@ -2057,243 +1699,117 @@
         dirname: dirname, pathinfo: pathinfo, glob: glob, file: file, readfile: readfile,
         fopen: J.fopen, fread: J.fread, fwrite: J.fwrite, fclose: J.fclose,
         fseek: J.fseek, ftell: J.ftell, feof: J.feof, fflush: function () { return true; },
-        fpassthru: fpassthru, rewind: rewind, fgets: fgets, fputs: fputs, fput: fputs,
+        fpassthru: fpassthru, rewind: rewind, fgets: fgets, fputs: fputs,
+        fgetc: fgetc, fgetcsv: fgetcsv, fputcsv: fputcsv, tmpfile: tmpfile,
+        is_readable: is_readable, is_writable: is_writable, is_executable: is_executable,
+        stat: stat, lstat: lstat, fstat: fstat, fileperms: fileperms, filetype: filetype,
+        filectime: filectime, fileatime: fileatime, touch: touch, chmod: chmod,
+        disk_free_space: disk_free_space, symlink: symlink, link: link, readlink: readlink,
+        clearstatcache: clearstatcache, fnmatch: fnmatch, parse_ini_file: parse_ini_file,
+        opendir: opendir, readdir: readdir, rewinddir: rewinddir, closedir: closedir,
+        dir: dir, flock: flock,
+        /* date / time: PHP's date() format language and the timezone table */
         time: time, microtime: microtime, date: date, gmdate: gmdate, mktime: mktime,
-        strtotime: strtotime, checkdate: checkdate,
+        gmmktime: gmmktime, strtotime: strtotime, checkdate: checkdate, idate: idate,
+        getdate: getdate, cal_days_in_month: cal_days_in_month, hrtime: hrtime,
         date_default_timezone_set: date_default_timezone_set,
         date_default_timezone_get: date_default_timezone_get,
         sleep: sleep, usleep: usleep,
+        /* HTTP */
         header: header, headers_sent: headers_sent, http_response_code: http_response_code,
         setcookie: setcookie, setrawcookie: setrawcookie, getallheaders: getallheaders,
-        jhp_uname: jhp_uname,
-        session_start: session_start,
-        session_status: session_status, session_id: session_id,
-        session_write_close: session_write_close, session_destroy: session_destroy,
-        session_unset: session_unset, session_regenerate_id: session_regenerate_id,
+        header_remove: header_remove, headers_list: headers_list,
+        /* sessions (file based, like PHP's default handler) */
+        session_start: session_start, session_status: session_status, session_id: session_id,
+        session_name: session_name, session_write_close: session_write_close,
+        session_destroy: session_destroy, session_unset: session_unset,
+        session_regenerate_id: session_regenerate_id,
+        /* process / environment */
         exit: exit_, die: die_,
-        getenv: getenv, putenv: putenv,
+        getenv: getenv, putenv: putenv, getmypid: getmypid, gethostname: gethostname,
+        sys_getloadavg: sys_getloadavg, chown: chown,
         memory_get_usage: memory_get_usage, memory_get_peak_usage: memory_get_peak_usage,
-        array_pad: array_pad, array_product: array_product, array_rand: array_rand,
-        array_splice: array_splice, asort: asort, arsort: arsort, ksort: ksort,
-        krsort: krsort, reset: reset, current: current, key: key, next: next,
-        prev: prev, end: end, chr: chr, ord: ord, strcmp: strcmp, strncmp: strncmp,
-        strcasecmp: strcasecmp, strncasecmp: strncasecmp, stristr: stristr,
-        quotemeta: quotemeta, levenshtein: levenshtein, similar_text: similar_text,
-        soundex: soundex, gmmktime: gmmktime, getmypid: getmypid, ini_get: ini_get,
-        ini_set: ini_set, session_name: session_name, flock: flock,
-        md5: md5_, sha1: sha1_, crc32: crc32_, hash: hash, hash_hmac: hash_hmac,
-        md5_file: md5_file, sha1_file: sha1_file, hash_equals: hash_equals,
-        bin2hex: bin2hex, hex2bin: hex2bin, jhpinfo: jhpinfo,
-        array_is_list: array_is_list, array_key_first: array_key_first,
-        array_key_last: array_key_last, vsprintf: vsprintf,
-        json_last_error: json_last_error, json_last_error_msg: json_last_error_msg,
-        serialize: serialize, unserialize: unserialize, addslashes: addslashes,
-        stripslashes: stripslashes, strtr: strtr, chunk_split: chunk_split,
-        strpbrk: strpbrk, array_diff: array_diff, array_intersect: array_intersect,
-        array_merge_recursive: array_merge_recursive, uasort: uasort, uksort: uksort,
-        preg_grep: preg_grep, header_remove: header_remove,
+        set_time_limit: set_time_limit, ignore_user_abort: ignore_user_abort,
+        connection_aborted: connection_aborted, connection_status: connection_status,
+        register_shutdown_function: register_shutdown_function,
+        exec: exec, shell_exec: shell_exec, system: system, passthru: passthru,
+        escapeshellarg: escapeshellarg, escapeshellcmd: escapeshellcmd,
+        proc_open: proc_open, proc_close: proc_close,
+        /* errors */
+        error_log: error_log, trigger_error: trigger_error, error_reporting: error_reporting,
+        set_error_handler: set_error_handler, restore_error_handler: restore_error_handler,
+        error_get_last: error_get_last, error_clear_last: error_clear_last,
+        /* ini */
+        ini_get: ini_get, ini_set: ini_set,
+        /* hash / crypto */
+        md5: md5_, sha1: sha1_, sha512: sha512, crc32: crc32_, crypt: crypt,
+        hash: hash, hash_hmac: hash_hmac, hash_equals: hash_equals, hash_algos: hash_algos,
+        hash_file: hash_file, hash_pbkdf2: hash_pbkdf2,
+        md5_file: md5_file, sha1_file: sha1_file,
         base64_encode: base64_encode, base64_decode: base64_decode,
         random_int: random_int, random_bytes: random_bytes, uniqid: uniqid,
         password_hash: password_hash, password_verify: password_verify,
-        error_log: error_log, trigger_error: trigger_error,
-        function_exists: function_exists, extension_loaded: extension_loaded,
-        get_loaded_extensions: get_loaded_extensions,
-        array: array,
-        round: round,
-        max: max, min: min, rand: rand, mt_rand: mt_rand, mt_srand: mt_srand,
-        decbin: decbin, bindec: bindec, dechex: dechex, hexdec: hexdec,
-        decoct: decoct, octdec: octdec, base_convert: base_convert,
-        str_word_count: str_word_count, gethostname: gethostname, php_uname: php_uname,
-        define: define, defined: defined, constant: constant,
-        register_shutdown_function: register_shutdown_function,
-        set_time_limit: set_time_limit, ignore_user_abort: ignore_user_abort,
-        connection_aborted: connection_aborted, hrtime: hrtime, shuffle: shuffle,
-        include: include_, include_once: include_once_,
-        require: require_, require_once: require_once_,
-        log: log,
-        deg2rad: deg2rad,
-        rad2deg: rad2deg,
-        intdiv: intdiv,
-        fdiv: fdiv,
-        mt_getrandmax: mt_getrandmax,
-        strrchr: strrchr,
-        strripos: strripos,
-        strspn: strspn,
-        strcspn: strcspn,
-        substr_compare: substr_compare,
-        substr_replace: substr_replace,
-        addcslashes: addcslashes,
-        stripcslashes: stripcslashes,
-        strnatcmp: strnatcmp,
-        strnatcasecmp: strnatcasecmp,
-        count_chars: count_chars,
-        str_getcsv: str_getcsv,
-        array_count_values: array_count_values,
-        array_diff_key: array_diff_key,
-        array_diff_assoc: array_diff_assoc,
-        array_intersect_key: array_intersect_key,
-        array_intersect_assoc: array_intersect_assoc,
-        array_replace: array_replace,
-        array_replace_recursive: array_replace_recursive,
-        array_walk_recursive: array_walk_recursive,
-        array_multisort: array_multisort,
-        is_iterable: is_iterable,
-        is_countable: is_countable,
-        get_debug_type: get_debug_type,
-        class_exists: class_exists,
-        method_exists: method_exists,
-        property_exists: property_exists,
-        get_class: get_class,
-        get_parent_class: get_parent_class,
-        get_object_vars: get_object_vars,
-        get_class_methods: get_class_methods,
-        is_a: is_a,
-        is_subclass_of: is_subclass_of,
-        spl_object_hash: spl_object_hash,
-        spl_autoload_register: spl_autoload_register,
-        spl_autoload_unregister: spl_autoload_unregister,
-        spl_autoload_call: spl_autoload_call,
-        call_user_func: call_user_func,
-        call_user_func_array: call_user_func_array,
-        preg_last_error: preg_last_error,
-        preg_replace_callback: preg_replace_callback,
-        hash_algos: hash_algos,
-        hash_file: hash_file,
-        hash_pbkdf2: hash_pbkdf2,
-        password_get_info: password_get_info,
-        password_needs_rehash: password_needs_rehash,
-        idate: idate,
-        getdate: getdate,
-        cal_days_in_month: cal_days_in_month,
-        fgetc: fgetc,
-        fgetcsv: fgetcsv,
-        fputcsv: fputcsv,
-        tmpfile: tmpfile,
-        is_readable: is_readable,
-        is_writable: is_writable,
-        is_executable: is_executable,
-        stat: stat,
-        lstat: lstat,
-        fstat: fstat,
-        fileperms: fileperms,
-        filetype: filetype,
-        filectime: filectime,
-        fileatime: fileatime,
-        touch: touch,
-        chmod: chmod,
-        disk_free_space: disk_free_space,
-        symlink: symlink,
-        link: link,
-        readlink: readlink,
-        clearstatcache: clearstatcache,
-        fnmatch: fnmatch,
-        parse_ini_file: parse_ini_file,
-        opendir: opendir,
-        readdir: readdir,
-        rewinddir: rewinddir,
-        closedir: closedir,
-        dir: dir,
-        escapeshellarg: escapeshellarg,
-        escapeshellcmd: escapeshellcmd,
-        shell_exec: shell_exec,
-        exec: exec,
-        system: system,
-        passthru: passthru,
-        error_reporting: error_reporting,
-        set_error_handler: set_error_handler,
-        restore_error_handler: restore_error_handler,
-        error_get_last: error_get_last,
-        error_clear_last: error_clear_last,
-        php_sapi_name: php_sapi_name,
-        phpversion: phpversion,
-        version_compare: version_compare,
-        connection_status: connection_status,
-        headers_list: headers_list,
-        phpinfo: phpinfo,
-        ctype_digit: ctype_digit,
-        ctype_alpha: ctype_alpha,
-        ctype_alnum: ctype_alnum,
-        ctype_space: ctype_space,
-        ctype_upper: ctype_upper,
-        ctype_lower: ctype_lower,
-        ctype_punct: ctype_punct,
-        ctype_xdigit: ctype_xdigit,
-        sys_getloadavg: sys_getloadavg, chown: chown,
-        crypt: crypt, sha512: sha512,
-        gzcompress: gzcompress, gzuncompress: gzuncompress, gzencode: gzencode, gzdecode: gzdecode,
+        password_get_info: password_get_info, password_needs_rehash: password_needs_rehash,
+        /* compression */
+        gzcompress: gzcompress, gzuncompress: gzuncompress, gzencode: gzencode,
+        gzdecode: gzdecode, gzinflate: gzinflate, gzdeflate: gzdeflate,
+        zlib_encode: zlib_encode, zlib_decode: zlib_decode,
+        /* net */
         gethostbyname: gethostbyname, gethostbyaddr: gethostbyaddr, checkdnsrr: checkdnsrr,
         fsockopen: fsockopen, pfsockopen: pfsockopen, stream_get_contents: stream_get_contents,
-        get_headers: get_headers, proc_open: proc_open, proc_close: proc_close,
-        get_defined_vars: get_defined_vars, compact: compact, extract: extract,
-        interface_exists: interface_exists, jhp_declare_interface: jhp_declare_interface,
-        metaphone: metaphone,
-        __jhp_args: __jhp_args, __jhp_nargs: __jhp_nargs, __jhp_arg: __jhp_arg,
-        __jhp_key: __jhp_key,
-        __jhp_publish: __jhp_publish,
-        func_get_args: func_get_args, func_num_args: func_num_args, func_get_arg: func_get_arg,
-        __jhp_compact: __jhp_compact,
-        zlib_encode: zlib_encode, zlib_decode: zlib_decode, gzinflate: gzinflate, gzdeflate: gzdeflate,
-        filter_var: filter_var,
-        filter_input: filter_input,
-        filter_has_var: filter_has_var,
-        filter_list: filter_list
+        get_headers: get_headers,
+        /* math: what Math does not give you */
+        round: round, rand: rand, mt_rand: mt_rand, mt_srand: mt_srand,
+        mt_getrandmax: mt_getrandmax,
+        /* PHP text-format serialization (data interop) */
+        serialize: serialize, unserialize: unserialize,
+        /* include: literal paths are inlined by the compiler; dynamic paths
+           run here */
+        include: include_, include_once: include_once_,
+        require: require_, require_once: require_once_,
+        /* misc */
+        function_exists: function_exists, extension_loaded: extension_loaded,
+        get_loaded_extensions: get_loaded_extensions,
+        jhp_uname: jhp_uname, jhp_sapi_name: jhp_sapi_name, jhpinfo: jhpinfo,
+        version_compare: version_compare,
+        filter_var: filter_var, filter_input: filter_input, filter_has_var: filter_has_var,
+        filter_list: filter_list,
+        ctype_digit: ctype_digit, ctype_alpha: ctype_alpha, ctype_alnum: ctype_alnum,
+        ctype_space: ctype_space, ctype_upper: ctype_upper, ctype_lower: ctype_lower,
+        ctype_punct: ctype_punct, ctype_xdigit: ctype_xdigit,
+        __jhp_publish: __jhp_publish
     };
 
     Object.keys(api).forEach(function (k) { G[k] = api[k]; });
 
     G.JHP_EOL = '\n';
-    G.PHP_EOL = '\n';
-    G.PHP_INT_MAX = 9007199254740991;
     G.JHP_OS = (J.uname().sysname || '').toLowerCase() === 'windows' ? 'WINNT' : 'Linux';
+    G.JHP_OS_FAMILY = G.JHP_OS === 'WINNT' ? 'Windows' : 'Linux';
     G.JHP_INT_MAX = 9007199254740991;
     G.JHP_DEBUG = 0;
-    G.JHP_OS_FAMILY = G.JHP_OS === 'WINNT' ? 'Windows' : 'Linux';
-
-    /* common PHP constants, so straight ports of PHP code keep working */
-    G.FILE_USE_INCLUDE_PATH = 1; G.FILE_IGNORE_NEW_LINES = 2;
-    G.FILE_SKIP_EMPTY_LINES = 4; G.FILE_APPEND = 8;
-    G.LOCK_SH = 1; G.LOCK_EX = 2; G.LOCK_UN = 3;
-    G.SORT_REGULAR = 0; G.SORT_NUMERIC = 1; G.SORT_STRING = 2;
-    G.SORT_DESC = 3; G.SORT_ASC = 4; G.SORT_FLAG_CASE = 8;
-    G.COUNT_NORMAL = 0; G.COUNT_RECURSIVE = 1;
-    G.ENT_NOQUOTES = 0; G.ENT_COMPAT = 2; G.ENT_QUOTES = 3; G.ENT_SUBSTITUTE = 8;
-    G.JSON_PRETTY_PRINT = 128; G.JSON_UNESCAPED_SLASHES = 64;
-    G.JSON_UNESCAPED_UNICODE = 256; G.JSON_THROW_ON_ERROR = 4194304;
     G.PATH_SEPARATOR = G.JHP_OS === 'WINNT' ? ';' : ':';
     G.DIRECTORY_SEPARATOR = G.JHP_OS === 'WINNT' ? '\\' : '/';
-    G.PHP_OS = G.JHP_OS;
-    G.PHP_OS_FAMILY = G.JHP_OS_FAMILY;
-    G.PHP_INT_SIZE = 8; G.PHP_FLOAT_EPSILON = Number.EPSILON;
-    G.PHP_FLOAT_MAX = Number.MAX_VALUE; G.PHP_FLOAT_MIN = 5e-324; G.PHP_FLOAT_DIG = 15;
-    G.M_PI = Math.PI; G.M_E = Math.E; G.M_SQRT2 = Math.SQRT2;
-    G.M_LN2 = Math.LN2; G.M_LN10 = Math.LN10;
-    G.M_LOG2E = Math.LOG2E; G.M_LOG10E = Math.LOG10E;
-    G.M_PI_2 = Math.PI / 2; G.M_PI_4 = Math.PI / 4;
-    G.M_1_PI = 1 / Math.PI; G.M_2_PI = 2 / Math.PI; G.M_SQRT1_2 = Math.SQRT1_2;
-    G.E_ALL = 32767; G.E_ERROR = 1; G.E_WARNING = 2; G.E_PARSE = 4;
-    G.E_NOTICE = 8; G.E_STRICT = 2048; G.E_DEPRECATED = 8192;
-    G.PREG_PATTERN_ORDER = 1; G.PREG_SET_ORDER = 2;
-    G.PREG_OFFSET_CAPTURE = 256; G.PREG_SPLIT_NO_EMPTY = 1;
-    G.PREG_SPLIT_DELIM_CAPTURE = 2;
-    G.STR_PAD_LEFT = 0; G.STR_PAD_RIGHT = 1; G.STR_PAD_BOTH = 2;
-    G.ARRAY_FILTER_USE_BOTH = 1; G.ARRAY_FILTER_USE_KEY = 2;
-    G.CASE_LOWER = 0; G.CASE_UPPER = 1;
 
-    /* the small constant set PHP scripts reach for most often */
+    /* the constants the functions above actually take (flags and enum
+       values); numbers that are just JS built-ins - Math.PI, NaN,
+       Number.MAX_SAFE_INTEGER - are used directly */
     var constants = {
-        STR_PAD_LEFT: 0, STR_PAD_RIGHT: 1, STR_PAD_BOTH: 2,
+        FILE_USE_INCLUDE_PATH: 1, FILE_IGNORE_NEW_LINES: 2,
+        FILE_SKIP_EMPTY_LINES: 4, FILE_APPEND: 8,
+        LOCK_SH: 1, LOCK_EX: 2, LOCK_UN: 3,
         SORT_REGULAR: 0, SORT_NUMERIC: 1, SORT_STRING: 2,
+        SORT_DESC: 3, SORT_ASC: 4, SORT_FLAG_CASE: 8,
         COUNT_NORMAL: 0, COUNT_RECURSIVE: 1,
-        ENT_QUOTES: 3, ENT_COMPAT: 2, ENT_NOQUOTES: 0,
-        JSON_HEX_TAG: 1, JSON_HEX_AMP: 2, JSON_HEX_APOS: 4, JSON_HEX_QUOT: 8,
-        JSON_PRETTY_PRINT: 128, JSON_UNESCAPED_SLASHES: 64, JSON_UNESCAPED_UNICODE: 256,
-        FILE_APPEND: 8, LOCK_EX: 2, LOCK_SH: 1, LOCK_UN: 3,
+        ENT_QUOTES: 3, ENT_COMPAT: 2, ENT_NOQUOTES: 0, ENT_SUBSTITUTE: 8,
         SEEK_SET: 0, SEEK_CUR: 1, SEEK_END: 2,
         PATHINFO_DIRNAME: 1, PATHINFO_BASENAME: 2, PATHINFO_EXTENSION: 4,
         PATHINFO_FILENAME: 8,
-        M_PI: Math.PI, M_E: Math.E, M_SQRT2: Math.SQRT2,
-        NAN: NaN, INF: Infinity,
-        /* error levels PHP scripts pass to trigger_error()/error_reporting() */
+        PREG_PATTERN_ORDER: 1, PREG_SET_ORDER: 2,
+        PREG_OFFSET_CAPTURE: 256,
+        PREG_SPLIT_NO_EMPTY: 1, PREG_SPLIT_DELIM_CAPTURE: 2,
+        /* error levels passed to trigger_error()/error_reporting() */
+        E_ALL: 32767, E_ERROR: 1, E_WARNING: 2, E_PARSE: 4, E_NOTICE: 8,
+        E_STRICT: 2048, E_DEPRECATED: 8192,
         E_USER_ERROR: 256, E_USER_WARNING: 512, E_USER_NOTICE: 1024,
         E_USER_DEPRECATED: 16384,
         /* filter extension */
@@ -2306,20 +1822,20 @@
         FILTER_SANITIZE_EMAIL: 517, FILTER_SANITIZE_URL: 518,
         FILTER_SANITIZE_NUMBER_INT: 519, FILTER_SANITIZE_NUMBER_FLOAT: 520,
         FILTER_SANITIZE_FULL_SPECIAL_CHARS: 522,
-        MB_CASE_UPPER: 0, MB_CASE_LOWER: 1, MB_CASE_TITLE: 2, MB_CASE_FOLD: 3,
-        CAL_GREGORIAN: 0, CAL_JULIAN: 1, CAL_JEWISH: 2, CAL_FRENCH: 3,
-        PHP_ROUND_HALF_UP: 1, PHP_ROUND_HALF_DOWN: 2,
-        PHP_ROUND_HALF_EVEN: 3, PHP_ROUND_HALF_ODD: 4,
         FILTER_NULL_ON_FAILURE: 134217728,
         FILTER_FLAG_ALLOW_FRACTION: 4096, FILTER_FLAG_ALLOW_THOUSAND: 8192,
         FILTER_FLAG_ALLOW_SCIENTIFIC: 16384,
         INPUT_POST: 2, INPUT_GET: 1, INPUT_COOKIE: 4, INPUT_SERVER: 5,
         INPUT_ENV: 0,
+        MB_CASE_UPPER: 0, MB_CASE_LOWER: 1, MB_CASE_TITLE: 2, MB_CASE_FOLD: 3,
+        CAL_GREGORIAN: 0, CAL_JULIAN: 1, CAL_JEWISH: 2, CAL_FRENCH: 3,
+        PHP_ROUND_HALF_UP: 1, PHP_ROUND_HALF_DOWN: 2,
+        PHP_ROUND_HALF_EVEN: 3, PHP_ROUND_HALF_ODD: 4,
         /* the pseudo-algorithm password_hash() uses here */
         PASSWORD_DEFAULT: 1, PASSWORD_JHP: 1,
         CONNECTION_NORMAL: 0, CONNECTION_ABORTED: 1, CONNECTION_TIMEOUT: 2,
         PHP_SESSION_DISABLED: 0, PHP_SESSION_NONE: 1, PHP_SESSION_ACTIVE: 2,
-        /* ctype / fnmatch */
+        /* fnmatch */
         FNM_NOESCAPE: 2, FNM_PATHNAME: 1, FNM_PERIOD: 4, FNM_CASEFOLD: 16
     };
     Object.keys(constants).forEach(function (k) { G[k] = constants[k]; });
@@ -2411,23 +1927,6 @@
         else r = whole + 1;                                   /* HALF_UP */
         return sign * r / m;
     }
-    function _minmax(args, sign) {
-        var list;
-        if (args.length === 1 && args[0] !== null && typeof args[0] === 'object')
-            list = Object.keys(args[0]).map(function (k) { return args[0][k]; });
-        else
-            list = Array.prototype.slice.call(args);
-        if (!list.length)
-            return null;
-        var best = list[0];
-        for (var i = 1; i < list.length; i++) {
-            if ((Number(list[i]) - Number(best)) * sign > 0)
-                best = list[i];
-        }
-        return best;
-    }
-    function max() { return _minmax(arguments, 1); }
-    function min() { return _minmax(arguments, -1); }
     function rand(a, b) {
         if (a === undefined) return Math.floor(Math.random() * 2147483648);
         if (b === undefined) { b = a; a = 0; }
@@ -2436,75 +1935,14 @@
     }
     function mt_rand(a, b) { return rand(a, b); }
     function mt_srand() { return null; }
-    function decbin(n) { return (Number(n) >>> 0).toString(2); }
-    function bindec(s) { return parseInt(String(s), 2); }
-    function dechex(n) { return (Number(n) >>> 0).toString(16); }
-    function hexdec(s) { return parseInt(String(s), 16); }
-    function decoct(n) { return (Number(n) >>> 0).toString(8); }
-    function octdec(s) { return parseInt(String(s), 8); }
-    function base_convert(s, from, to) { return parseInt(String(s), from).toString(to); }
     function str_word_count(str) {
         var m = String(str).match(/[A-Za-z\u00C0-\u024F']+/g);
         return m ? m.length : 0;
     }
     function gethostname() { return J.uname().nodename || ''; }
-    function php_uname(mode) {
-        var u = J.uname();
-        switch (mode) {
-        case 's': return u.sysname;
-        case 'n': return u.nodename;
-        case 'r': return u.release;
-        case 'v': return u.version;
-        case 'm': return u.machine;
-        default: return u.sysname + ' ' + u.nodename + ' ' + u.release + ' ' + u.version + ' ' + u.machine;
-        }
-    }
-
-    /* ================================================================== */
-    /* PHP manual parity: the core families that were still missing       */
-    /* ================================================================== */
-
-    /* ---- math ------------------------------------------------------- */
-    function log(x, base) {
-        x = Number(x);
-        return base === undefined ? Math.log(x) : Math.log(x) / Math.log(Number(base));
-    }
-    function deg2rad(d) { return Number(d) * Math.PI / 180; }
-    function rad2deg(r) { return Number(r) * 180 / Math.PI; }
-    function intdiv(a, b) {
-        a = Math.trunc(Number(a)); b = Math.trunc(Number(b));
-        if (b === 0)
-            throw new Error('Division by zero');
-        return Math.trunc(a / b);
-    }
-    function fdiv(a, b) {
-        a = Number(a); b = Number(b);
-        if (b === 0) {
-            if (a === 0 || isNaN(a)) return NaN;
-            return a > 0 ? Infinity : -Infinity;
-        }
-        return a / b;
-    }
     function mt_getrandmax() { return 2147483647; }
 
     /* ---- strings ---------------------------------------------------- */
-    function strrchr(h, needle) {
-        h = String(h);
-        needle = String(needle).charAt(0);
-        var i = h.lastIndexOf(needle);
-        return i < 0 ? false : h.substring(i);
-    }
-    function strripos(h, needle, offset) {
-        h = String(h).toLowerCase();
-        needle = String(needle).toLowerCase();
-        var start = h.length;
-        if (offset !== undefined && offset !== null) {
-            offset = Number(offset);
-            start = offset < 0 ? Math.max(0, h.length + offset) : Math.min(h.length, offset);
-        }
-        var i = h.lastIndexOf(needle, start);
-        return i < 0 ? false : i;
-    }
     function strspn(s, mask, start, len) {
         s = String(s); mask = String(mask);
         start = start ? Number(start) : 0;
@@ -2528,25 +1966,6 @@
             n++;
         }
         return n;
-    }
-    function substr_compare(a, b, offset, len, ci) {
-        a = String(a); b = String(b);
-        offset = Number(offset) || 0;
-        if (offset < 0) offset = Math.max(0, a.length + offset);
-        var x = len === undefined ? a.substring(offset) : a.substr(offset, Number(len));
-        var y = b;
-        if (ci) { x = x.toLowerCase(); y = y.toLowerCase(); }
-        return x === y ? 0 : (x < y ? -1 : 1);
-    }
-    function substr_replace(s, repl, start, len) {
-        s = String(s);
-        start = Number(start) || 0;
-        if (start < 0) start = Math.max(0, s.length + start);
-        var end;
-        if (len === undefined) end = s.length;
-        else { len = Number(len); end = len < 0 ? s.length + len : start + len; }
-        if (end < start) end = start;
-        return s.substring(0, start) + String(repl === null || repl === undefined ? '' : repl) + s.substring(end);
     }
     function addcslashes(s, chars) {
         var set = String(chars), esc = { '\n': '\\n', '\t': '\\t', '\r': '\\r', '\v': '\\v',
@@ -2699,15 +2118,6 @@
         });
         return o;
     }
-    function array_replace(a) {
-        var o = {}, i, k;
-        for (i = 0; i < arguments.length; i++) {
-            var src = arguments[i] || {};
-            for (k in src)
-                if (Object.prototype.hasOwnProperty.call(src, k)) o[k] = src[k];
-        }
-        return o;
-    }
     function array_replace_recursive(a) {
         var o = {}, i, k;
         for (i = 0; i < arguments.length; i++) {
@@ -2782,172 +2192,15 @@
         return true;
     }
 
-    /* ---- variable handling ------------------------------------------ */
-    function is_iterable(v) {
-        return Array.isArray(v) || (v !== null && typeof v === 'object');
-    }
-    function is_countable(v) { return is_iterable(v); }
-    function get_debug_type(v) {
-        if (v === null || v === undefined) return 'null';
-        if (typeof v === 'boolean') return 'bool';
-        if (typeof v === 'number') return Number.isInteger(v) ? 'int' : 'float';
-        if (typeof v === 'string') return 'string';
-        if (Array.isArray(v)) return 'array';
-        if (typeof v === 'function') return 'Closure';
-        if (typeof v === 'object' && v.constructor && v.constructor.name) return v.constructor.name;
-        return 'object';
-    }
-
-    /* ---- classes / objects ------------------------------------------ */
-    function _classOf(x) {
-        if (typeof x === 'string') return G[x];
-        if (typeof x === 'function') return x;
-        if (x && x.constructor) return x.constructor;
-        return null;
-    }
-    function class_exists(name) { return typeof G[String(name)] === 'function'; }
-    function _protoHas(proto, name, wantFn) {
-        var p = proto;
-        while (p && p !== Object.prototype) {
-            if (Object.prototype.hasOwnProperty.call(p, name)) {
-                if (!wantFn) return true;
-                if (typeof p[name] === 'function') return true;
-            }
-            p = Object.getPrototypeOf(p);
-        }
-        return false;
-    }
-    function method_exists(obj, name) {
-        name = String(name);
-        if (obj !== null && typeof obj === 'object') {
-            if (typeof obj[name] === 'function') return true;
-            if (obj.constructor && _protoHas(obj.constructor.prototype, name, true)) return true;
-        }
-        var c = _classOf(obj);
-        return !!(typeof c === 'function' && c.prototype && _protoHas(c.prototype, name, true));
-    }
-    function property_exists(obj, name) {
-        name = String(name);
-        if (typeof obj === 'string' || typeof obj === 'function') {
-            var c = _classOf(obj);
-            return !!(c && c.prototype && _protoHas(c.prototype, name, false));
-        }
-        return obj !== null && obj !== undefined && name in Object(obj);
-    }
-    function get_class(obj) {
-        if (obj === null || obj === undefined) return false;
-        if (obj.constructor && obj.constructor.name) return obj.constructor.name;
-        return 'Object';
-    }
-    function get_parent_class(obj) {
-        var c = _classOf(obj);
-        if (!c) return false;
-        var p = Object.getPrototypeOf(c.prototype || {});
-        if (!p || p === Object.prototype || !p.constructor) return false;
-        return p.constructor.name || false;
-    }
-    function get_object_vars(obj) {
-        var o = {};
-        if (!obj) return o;
-        Object.keys(obj).forEach(function (k) { o[k] = obj[k]; });
-        return o;
-    }
-    function get_class_methods(c) {
-        c = _classOf(c);
-        if (!c || !c.prototype) return [];
-        var out2 = [], p = c.prototype;
-        while (p && p !== Object.prototype) {
-            Object.getOwnPropertyNames(p).forEach(function (k) {
-                if (k !== 'constructor' && typeof p[k] === 'function' && out2.indexOf(k) < 0) out2.push(k);
-            });
-            p = Object.getPrototypeOf(p);
-        }
-        return out2;
-    }
-    function is_a(obj, cls, allowString) {
-        var want = String(cls);
-        if (typeof obj === 'string') {
-            if (!allowString) return false;
-            if (want.toLowerCase() === obj.toLowerCase()) return true;
-            obj = G[obj];
-        }
-        var c = _classOf(obj);
-        while (c && c.prototype) {
-            if ((c.name || '') === want) return true;
-            var p = Object.getPrototypeOf(c.prototype);
-            c = (p && p.constructor && p.constructor !== Object) ? p.constructor : null;
-        }
-        return false;
-    }
-    function is_subclass_of(obj, cls, allowString) {
-        var c = _classOf(obj);
-        if (!c || !c.prototype) return false;
-        var p = Object.getPrototypeOf(c.prototype);
-        c = p && p.constructor ? p.constructor : null;
-        var want = String(cls);
-        while (c && c.prototype) {
-            if ((c.name || '') === want) return true;
-            var q = Object.getPrototypeOf(c.prototype);
-            c = (q && q.constructor && q.constructor !== Object) ? q.constructor : null;
-        }
-        return false;
-    }
-    var _objIds = null, _objIdNext = 1;
-    function spl_object_hash(obj) {
-        if (obj === null || typeof obj !== 'object') return '';
-        if (!_objIds) _objIds = new WeakMap();
-        if (!_objIds.has(obj)) _objIds.set(obj, String(_objIdNext++).padStart(16, '0'));
-        return _objIds.get(obj);
-    }
-    var _autoloaders = [];
-    function spl_autoload_register(cb) { _autoloaders.push(cb); return true; }
-    function spl_autoload_unregister(cb) {
-        var i = _autoloaders.indexOf(cb);
-        if (i < 0) return false;
-        _autoloaders.splice(i, 1);
-        return true;
-    }
-    function spl_autoload_call(name) {
-        for (var i = 0; i < _autoloaders.length; i++) _autoloaders[i](String(name));
-        return null;
-    }
-
     /* ---- function handling ------------------------------------------ */
     /* A compiled template runs inside an IIFE, so its top-level `function f(){}`
        declarations are not properties of the global object.  The compiler
-       publishes them here right after the definition, which is what every
-       name-based callback in PHP needs (call_user_func, array_map('f'),
-       function_exists, is_callable). */
+       publishes them here right after the definition, so the name-based
+       lookups function_exists('f') and is_callable('f') keep working. */
     var userFuncs = {};
-    /* PHP array keys that look like integers are integers; "01" stays a string */
-    function __jhp_key(k) {
-        var s = String(k);
-        if (/^-?(0|[1-9][0-9]*)$/.test(s) && String(Number(s)) === s)
-            return Number(s);
-        return s;
-    }
     function __jhp_publish(obj) {
         Object.keys(obj).forEach(function (k) { userFuncs[k] = obj[k]; });
         return null;
-    }
-    function call_user_func(cb) {
-        var args = Array.prototype.slice.call(arguments, 1);
-        if (typeof cb === 'string') {
-            var p = cb.indexOf('::');
-            if (p > 0) {
-                var c = G[cb.substring(0, p)], m = cb.substring(p + 2);
-                if (!c) return null;
-                if (typeof c[m] === 'function') return c[m].apply(null, args);
-                if (c.prototype && typeof c.prototype[m] === 'function') return new c()[m].apply(null, args);
-                return null;
-            }
-            var f = (typeof userFuncs[cb] === 'function') ? userFuncs[cb] : G[cb];
-            return typeof f === 'function' ? f.apply(null, args) : null;
-        }
-        return cb.apply(null, args);
-    }
-    function call_user_func_array(cb, args) {
-        return call_user_func.apply(null, [cb].concat(args || []));
     }
 
     /* ---- PCRE ------------------------------------------------------- */
@@ -3276,11 +2529,7 @@
     function error_clear_last() { _lastError = null; return null; }
 
     /* ---- misc -------------------------------------------------------- */
-    function php_sapi_name() { return J.sapi(); }
-    function phpversion(ext) {
-        if (ext === undefined) return JHP_VERSION;
-        return String(ext).toLowerCase() === 'jhp' ? JHP_VERSION : false;
-    }
+    function jhp_sapi_name() { return J.sapi(); }
     function version_compare(a, b, op) {
         function canon(v) {
             var parts = String(v).replace(/[_-]/g, '.').replace(/\+/g, '.')
@@ -3387,83 +2636,6 @@
     }
     function proc_close(process) { return J.procClose(Number(process)); }
 
-    /* ---- variable handling -------------------------------------------- */
-    /* JHP has no per-frame symbol table reachable from a function, so these
-       work on the global namespace (where plain template code lives) and also
-       accept explicit objects. */
-    function get_defined_vars() {
-        var out = {};
-        for (var k in G) {
-            if (!Object.prototype.hasOwnProperty.call(G, k)) continue;
-            if (k === 'G' || k === 'J' || k === 'api') continue;
-            out[k] = G[k];
-        }
-        return out;
-    }
-    function compact() {
-        var out = {};
-        for (var i = 0; i < arguments.length; i++) {
-            var a = arguments[i];
-            if (a === null || a === undefined) continue;
-            if (typeof a === 'string') {
-                if (Object.prototype.hasOwnProperty.call(G, a)) out[a] = G[a];
-            } else if (typeof a === 'object') {
-                if (Array.isArray(a)) {
-                    for (var j = 0; j < a.length; j++)
-                        if (typeof a[j] === 'string' && Object.prototype.hasOwnProperty.call(G, a[j]))
-                            out[a[j]] = G[a[j]];
-                } else {
-                    for (var k in a)
-                        if (Object.prototype.hasOwnProperty.call(a, k)) out[k] = a[k];
-                }
-            }
-        }
-        return out;
-    }
-    function __jhp_compact(obj) {
-        var out = {};
-        for (var k in obj)
-            if (Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== undefined)
-                out[k] = obj[k];
-        return out;
-    }
-    function extract(src) {
-        if (src === null || typeof src !== 'object') return 0;
-        var n = 0;
-        for (var k in src) {
-            if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
-            G[k] = src[k];
-            n++;
-        }
-        return n;
-    }
-
-    /* ---- interfaces (registered abstract contracts) -------------------- */
-    var _jhp_interfaces = {};
-    function jhp_declare_interface(name) {
-        _jhp_interfaces[String(name).toLowerCase()] = true;
-        return true;
-    }
-    function interface_exists(name, autoload) {
-        void autoload;
-        var k = String(name).toLowerCase();
-        return _jhp_interfaces[k] === true || typeof G[String(name)] === 'function';
-    }
-
-    /* ---- argument reflection helpers (rewritten by the compiler) -------- */
-    /* The compiler rewrites calls to these three into the enclosing
-       function's `arguments`, so they only run when referenced indirectly. */
-    function func_get_args() { return []; }
-    function func_num_args() { return 0; }
-    function func_get_arg(i) { void i; return false; }
-    function __jhp_args(a) { return a ? Array.prototype.slice.call(a) : []; }
-    function __jhp_nargs(a) { return a ? a.length : 0; }
-    function __jhp_arg(a, i) {
-        i = Number(i);
-        if (!a || i < 0 || i >= a.length) return false;
-        return a[i];
-    }
-
     /* ---- metaphone ----------------------------------------------------- */
     /* Classic Lawrence Philips algorithm, tuned against PHP's metaphone():
        doubled input letters collapse (except C), vowels only sound at the
@@ -3569,7 +2741,6 @@
         var h = J.headers();
         return Array.isArray(h) ? h : [];
     }
-    function phpinfo() { return jhpinfo(); }
 
     /* ---- ctype ------------------------------------------------------- */
     function _ctypeStr(v) {
@@ -3672,11 +2843,6 @@
     }
 
     /* ---- small gaps that PHP scripts rely on ---- */
-    /* PHP's array() construct with positional values; keyed pairs are written
-       with the normal JS object/array literal syntax instead */
-    function array() {
-        return Array.prototype.slice.call(arguments);
-    }
     function md5_file(path) {
         var data = file_get_contents(path);
         return data === false ? false : J.md5(data);
@@ -3692,23 +2858,9 @@
         for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
         return diff === 0;
     }
-    function array_is_list(a) {
-        if (!Array.isArray(a)) return false;
-        return true;
-    }
-    function array_key_first(a) {
-        var k = Object.keys(a);
-        return k.length ? k[0] : null;
-    }
-    function array_key_last(a) {
-        var k = Object.keys(a);
-        return k.length ? k[k.length - 1] : null;
-    }
     function vsprintf(fmt, args) {
         return sprintf.apply(null, [fmt].concat(args));
     }
-    function json_last_error() { return 0; }
-    function json_last_error_msg() { return 'No error'; }
     function preg_grep(pattern, input) {
         var re = phpPatternToRegExp(pattern, '');
         if (Array.isArray(input)) {
@@ -3753,22 +2905,11 @@
         }
         return out2;
     }
-    function array_product(a) {
-        return Object.keys(a).reduce(function (p, k) { return p * Number(a[k]); }, 1);
-    }
     function array_rand(a, n) {
         var keys = Object.keys(a);
         if (n === undefined || n === 1) return keys[Math.floor(Math.random() * keys.length)];
         keys.sort(function () { return Math.random() - 0.5; });
         return keys.slice(0, n);
-    }
-    function array_splice(a, offset, len, replacement) {
-        offset = offset || 0;
-        if (offset < 0) offset = Math.max(0, a.length + offset);
-        if (len === undefined || len === null) len = a.length - offset;
-        else if (len < 0) len = Math.max(0, a.length - offset + len);
-        var removed = a.splice.apply(a, [offset, len].concat(replacement === undefined ? [] : [].concat(replacement)));
-        return removed;
     }
     function _sortedKeys(o, desc, byKey) {
         var keys = Object.keys(o);
@@ -3795,36 +2936,6 @@
     function ksort(a) { return _rebuild(a, _sortedKeys(a, false, true), true); }
     function krsort(a) { return _rebuild(a, _sortedKeys(a, true, true), true); }
 
-    var arrayPtr = new WeakMap();
-    function _ptrState(a) {
-        var st = arrayPtr.get(a);
-        if (!st) { st = { keys: Object.keys(a), pos: 0 }; arrayPtr.set(a, st); }
-        return st;
-    }
-    function reset(a) { var st = _ptrState(a); st.keys = Object.keys(a); st.pos = 0; return current(a); }
-    function current(a) { var st = _ptrState(a); return st.keys.length ? a[st.keys[st.pos]] : false; }
-    function key(a) { var st = _ptrState(a); return st.keys.length ? st.keys[st.pos] : null; }
-    function next(a) { var st = _ptrState(a); st.pos = Math.min(st.pos + 1, st.keys.length); return current(a); }
-    function prev(a) { var st = _ptrState(a); st.pos = Math.max(st.pos - 1, 0); return current(a); }
-    function end(a) { var st = _ptrState(a); st.pos = Math.max(0, st.keys.length - 1); return current(a); }
-
-    function chr(n) { return String.fromCharCode(Number(n) & 0xff); }
-    function ord(s) { s = String(s); return s.length ? s.charCodeAt(0) & 0xff : 0; }
-    function strcmp(a, b) {
-        a = String(a); b = String(b);
-        return a === b ? 0 : (a < b ? -1 : 1);
-    }
-    function strncmp(a, b, n) { return strcmp(String(a).substr(0, n), String(b).substr(0, n)); }
-    function strcasecmp(a, b) { return strcmp(String(a).toLowerCase(), String(b).toLowerCase()); }
-    function strncasecmp(a, b, n) {
-        return strcmp(String(a).substr(0, n).toLowerCase(), String(b).substr(0, n).toLowerCase());
-    }
-    function stristr(h, n, before) {
-        h = String(h); n = String(n);
-        var i = h.toLowerCase().indexOf(n.toLowerCase());
-        if (i < 0) return false;
-        return before ? h.substr(0, i) : h.substr(i);
-    }
     function quotemeta(s) { return String(s).replace(/([.\\+*?\[\]^$(){}=!<>|:\-#\/])/g, '\\$1'); }
     function levenshtein(a, b) {
         a = String(a); b = String(b);
@@ -3883,19 +2994,6 @@
         return old === undefined ? false : old;
     }
     function flock() { return false; }        /* advisory locks are not exposed */
-
-    /* user constants: define() / defined() / constant() */
-    var userConst = {};
-    function define(name, value) { userConst[String(name)] = value; return true; }
-    function defined(name) {
-        var n = String(name);
-        return Object.prototype.hasOwnProperty.call(userConst, n) || (n in G);
-    }
-    function constant(name) {
-        var n = String(name);
-        if (Object.prototype.hasOwnProperty.call(userConst, n)) return userConst[n];
-        return (n in G) ? G[n] : null;
-    }
 
     /* hooks used by the C side */
     G.__jhp_boot = boot;
