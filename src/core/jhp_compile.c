@@ -618,6 +618,10 @@ static int rewrite_magic(cstate *cs, const char *code, size_t chunk, size_t *pi,
 
 static int compile_code(cstate *cs, const char *code, size_t len, const char *from,
                         size_t line0);
+static int rewrite_func_args(cstate *cs, const char *code, size_t chunk, size_t *pi,
+                             size_t len);
+static int rewrite_compact(cstate *cs, const char *code, size_t chunk, size_t *pi,
+                           size_t len);
 static int compile_file(cstate *cs, const char *path, int is_root);
 static char *resolve_include(jhp_request *r, const char *from, const char *inc);
 
@@ -690,6 +694,129 @@ static char *fold_string_expr(const char *s, size_t len, const char *from)
 
 /* include <expression>;  ->  __jhp.include(<expression>);
    literal paths are inlined at compile time, computed ones run at runtime */
+/* func_get_args()/func_num_args()/func_get_arg(n) need the *caller's*
+   argument vector, which a JS helper function cannot see, so they are
+   expanded textually into the `arguments` of the enclosing function. */
+/* compact('a', 'b') only makes sense if we know the caller's locals, so a call
+   whose arguments are all string literals is turned into an object literal
+   referencing those variables directly. */
+static int rewrite_compact(cstate *cs, const char *code, size_t chunk, size_t *pi, size_t len)
+{
+    size_t i = *pi, k;
+    char name[64][64];
+    int count = 0, t;
+
+    if (i + 8 > len || strncmp(code + i, "compact(", 8) != 0)
+        return 0;
+    k = i + 8;
+    for (;;) {
+        while (k < len && (code[k] == ' ' || code[k] == '\t' || code[k] == '\n' || code[k] == '\r'))
+            k++;
+        if (k >= len || (code[k] != '\'' && code[k] != '"'))
+            return 0;
+        {
+            char q = code[k];
+            size_t st, n;
+            k++;
+            st = k;
+            while (k < len && code[k] != q)
+                k++;
+            if (k >= len)
+                return 0;
+            n = k - st;
+            if (n == 0 || n >= 64 || count >= 64)
+                return 0;
+            for (t = 0; t < (int)n; t++) {
+                char c = code[st + t];
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
+                      (t > 0 && c >= '0' && c <= '9')))
+                    return 0;
+            }
+            memcpy(name[count], code + st, n);
+            name[count][n] = '\0';
+            count++;
+            k++;
+        }
+        while (k < len && (code[k] == ' ' || code[k] == '\t' || code[k] == '\n' || code[k] == '\r'))
+            k++;
+        if (k < len && code[k] == ',') {
+            k++;
+            continue;
+        }
+        if (k < len && code[k] == ')')
+            break;
+        return 0;
+    }
+    if (i > chunk)
+        emit(cs, code + chunk, i - chunk);
+    emit_s(cs, "__jhp_compact({");
+    for (t = 0; t < count; t++) {
+        if (t)
+            emit_s(cs, ",");
+        emit_s(cs, name[t]);
+        emit_s(cs, ": typeof ");
+        emit_s(cs, name[t]);
+        emit_s(cs, "===\"undefined\"?undefined:");
+        emit_s(cs, name[t]);
+    }
+    emit_s(cs, "})");
+    *pi = k + 1;
+    return 1;
+}
+
+static int rewrite_func_args(cstate *cs, const char *code, size_t chunk, size_t *pi, size_t len)
+{
+    size_t i = *pi, k;
+
+    /* longest name first: "func_get_arg(" would otherwise shadow the
+       two zero-argument forms */
+    if (i + 12 <= len && strncmp(code + i, "func_get_arg", 12) == 0) {
+        k = i + 12;
+        while (k < len && (code[k] == ' ' || code[k] == '\t'))
+            k++;
+        if (k < len && code[k] == '(') {
+            if (k + 1 < len && code[k + 1] == ')') {
+                if (i + 13 <= len && strncmp(code + i, "func_get_arg", 12) == 0 &&
+                    code[i + 12] == 's') {
+                    /* func_get_args() */
+                } else {
+                    return 0;       /* de-generate call, hand back to user */
+                }
+            }
+            if (i > chunk)
+                emit(cs, code + chunk, i - chunk);
+            emit_s(cs, "__jhp_arg(typeof arguments===\"undefined\"?null:arguments,");
+            *pi = k + 1;
+            return 1;
+        }
+    }
+    if (i + 13 <= len && strncmp(code + i, "func_get_args", 13) == 0) {
+        k = i + 13;
+        while (k < len && (code[k] == ' ' || code[k] == '\t'))
+            k++;
+        if (k + 1 < len && code[k] == '(' && code[k + 1] == ')') {
+            if (i > chunk)
+                emit(cs, code + chunk, i - chunk);
+            emit_s(cs, "__jhp_args(typeof arguments===\"undefined\"?null:arguments)");
+            *pi = k + 2;
+            return 1;
+        }
+    }
+    if (i + 14 <= len && strncmp(code + i, "func_num_args", 13) == 0) {
+        k = i + 13;
+        while (k < len && (code[k] == ' ' || code[k] == '\t'))
+            k++;
+        if (k + 1 < len && code[k] == '(' && code[k + 1] == ')') {
+            if (i > chunk)
+                emit(cs, code + chunk, i - chunk);
+            emit_s(cs, "__jhp_nargs(typeof arguments===\"undefined\"?null:arguments)");
+            *pi = k + 2;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int rewrite_dyn_include(cstate *cs, const char *code, size_t chunk, size_t *pi,
                                size_t len, const char *from, size_t line0)
 {
@@ -1044,6 +1171,24 @@ static int compile_code(cstate *cs, const char *code, size_t len, const char *fr
                     return -1;
                 if (rr == 0)
                     rr = rewrite_echo(cs, code, chunk, &i, len, from, line0);
+                if (rr < 0)
+                    return -1;
+                if (rr > 0) {
+                    chunk = i;
+                    continue;
+                }
+            }
+            {
+                int rr = rewrite_compact(cs, code, chunk, &i, len);
+                if (rr < 0)
+                    return -1;
+                if (rr > 0) {
+                    chunk = i;
+                    continue;
+                }
+            }
+            {
+                int rr = rewrite_func_args(cs, code, chunk, &i, len);
                 if (rr < 0)
                     return -1;
                 if (rr > 0) {

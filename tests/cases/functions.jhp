@@ -1,0 +1,72 @@
+<?js
+/* Exercises the functions added for full PHP-manual coverage: crypt/sha512,
+   the zlib family, metaphone, the variable/argument helpers, interfaces,
+   process pipes and name resolution.  Prints "functions OK" when every
+   assertion holds. */
+var failures = 0;
+function ok(cond, name) {
+    if (cond) return;
+    failures++;
+    echo "FAIL: " + name + "\n";
+}
+
+/* ---- hashing ---------------------------------------------------------- */
+ok(sha512("abc") === "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a" +
+                     "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f", 'sha512("abc")');
+ok(crypt("pass", "$1$salt$") === "$1$salt$M6xQvx9eSlM4zTu69di5B/", 'crypt md5-crypt');
+ok(crypt("pass", "$5$salt$") === "$5$salt$BVuUtQaoLQNxrhdvvoTwUW5F0BihI9JdpEEgVrKrp6C", 'crypt sha256-crypt');
+ok(crypt("pass", "$6$salt$") === "$6$salt$3aEJgflnzWuw1O3tr0IYSmhUY0cZ7iBQeBP392T7RXjLP3TKKu3ddIapQaCpbD4p9ioeGaVIjOHaym7HvCuUm0", 'crypt sha512-crypt');
+ok(crypt("pass", "$5$rounds=1000$salt$") === "$5$rounds=1000$salt$efY5sspsB5/gVjNHhKGPaSGUZTuv/YYWBIxMInXRsA.", 'crypt rounds=');
+ok(crypt("a", "$6$saltsaltsaltsalt$") === "$6$saltsaltsaltsalt$DP7RKwIAffNVkse07h81vGJPWDF76gNeAC4uPJCCkFWHLPik.W93LLqJrcFH.34lltMy/1Fnyp4XpnITscBtA.", 'crypt long salt');
+
+/* ---- zlib ------------------------------------------------------------- */
+var payload = "hello world hello world \u4e2d\u6587 \u2713";
+ok(gzuncompress(gzcompress(payload)) === payload, 'gzcompress roundtrip');
+ok(gzdecode(gzencode(payload)) === payload, 'gzencode roundtrip');
+ok(gzuncompress("eJzLSM3JyVfIQJAAOi4GfQ==") === "hello hello hello", 'inflate dynamic block');
+ok(gzinflate(gzdeflate("abcabcabc")) === "abcabcabc", 'raw deflate roundtrip');
+ok(gzuncompress("not zlib at all") === false, 'gzuncompress rejects junk');
+
+/* ---- metaphone -------------------------------------------------------- */
+ok(metaphone("think") === "0NK", 'metaphone think');
+ok(metaphone("knife") === "NF", 'metaphone knife');
+ok(metaphone("school") === "SXL", 'metaphone school');
+ok(metaphone("judge") === "JJ", 'metaphone judge');
+ok(metaphone("dumb") === "TM", 'metaphone dumb');
+ok(metaphone("phone") === "FN", 'metaphone phone');
+ok(metaphone("xray") === "SR", 'metaphone xray');
+
+/* ---- variables and arguments ----------------------------------------- */
+var a = 1, b = "x";
+var picked = compact("a", "b");
+ok(picked.a === 1 && picked.b === "x", 'compact literals');
+ok(extract({zz: 9}) === 1, 'extract count');
+ok(zz === 9, 'extract assigns');
+ok(get_defined_vars().zz === 9, 'get_defined_vars sees it');
+
+function join() {
+    var t = [];
+    for (var i = 0; i < func_num_args(); i++) t.push(func_get_arg(i));
+    return t.join("-") + "/" + func_get_args().length;
+}
+ok(join("a", "b", "c") === "a-b-c/3", 'func_get_args family');
+
+/* ---- interfaces ------------------------------------------------------- */
+ok(interface_exists("NoSuchContract") === false, 'interface_exists missing');
+jhp_declare_interface("JhpContract");
+ok(interface_exists("JhpContract") === true, 'interface_exists declared');
+
+/* ---- processes -------------------------------------------------------- */
+var pipes = {};
+var proc = proc_open("echo child-output", {1: ["pipe", "w"]}, pipes);
+ok(proc !== false && is_numeric(proc), 'proc_open returns a handle');
+ok(trim(stream_get_contents(pipes[1])) === "child-output", 'reading the child pipe');
+proc_close(proc);
+
+/* ---- name resolution -------------------------------------------------- */
+var ip = gethostbyname("localhost");
+ok(typeof ip === "string" && ip.length > 0, 'gethostbyname localhost');
+ok(fsockopen("127.0.0.1", 1, 0, "", 300) === false, 'fsockopen closed port');
+
+if (failures === 0) echo "functions OK\n";
+js?>

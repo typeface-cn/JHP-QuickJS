@@ -64,15 +64,14 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C ${{ env.JHP_BUILD_TYPE }} --output-on-failure
 
-      # Informational: diff the names the prelude + extensions register against
-      # tools/php-functions.txt.  Not --strict, and continue-on-error, so a gap
-      # (or a console-encoding hiccup on the runner) never fails a package.
+      # Diffs the names the prelude + extensions register against
+      # tools/php-functions.txt.  428/428 is the contract now, so this runs
+      # --strict: a missing name fails the build.
       - name: PHP function coverage
-        continue-on-error: true
         env:
           PYTHONUTF8: "1"
           PYTHONIOENCODING: utf-8
-        run: python tools/php_coverage.py
+        run: python tools/php_coverage.py --strict
 
       # ctest already loads libjhp through embed_host; make the artifacts that a
       # host needs explicit, so a broken embed build fails the run loudly.

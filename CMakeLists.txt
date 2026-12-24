@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.14 LANGUAGES C)
+project(jhp VERSION 0.9.15 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -163,6 +163,9 @@ set(JHP_CORE_SOURCES
     src/core/jhp_std_sys.c
     src/core/jhp_std_os.c
     src/core/jhp_std_hash.c
+    src/core/jhp_std_zlib.c
+    src/core/jhp_std_net.c
+    src/core/jhp_std_proc.c
     src/core/jhp_std_http.c
     src/core/jhp_ext_api.c)
 
@@ -180,7 +183,7 @@ target_include_directories(jhp_runtime
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${JHP_GEN_DIR})
 target_link_libraries(jhp_runtime PRIVATE jhp_quickjs)
 if(WIN32)
-    target_link_libraries(jhp_runtime PRIVATE bcrypt)
+    target_link_libraries(jhp_runtime PRIVATE bcrypt ws2_32)
     # php.exe + php7.dll style split: the runtime dll must be jhp8ts.dll, not
     # MinGW's default libjhp8ts.dll, so extensions and hosts always find it
     set_target_properties(jhp_runtime PROPERTIES
@@ -471,6 +474,8 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_compat PROPERTIES PASS_REGULAR_EXPRESSION "compat OK")
     add_test(NAME cli_parity COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/parity.jhp)
     set_tests_properties(cli_parity PROPERTIES PASS_REGULAR_EXPRESSION "parity OK")
+    add_test(NAME cli_functions COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/functions.jhp)
+    set_tests_properties(cli_functions PROPERTIES PASS_REGULAR_EXPRESSION "functions OK")
     add_test(NAME cli_lint_error COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/bad.jhp)
     set_tests_properties(cli_lint_error PROPERTIES WILL_FAIL TRUE)
     if(JHP_BUILD_CGI)

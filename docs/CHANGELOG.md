@@ -1,5 +1,40 @@
 # 变更记录
 
+## 0.9.15
+
+对齐 PHP 手册函数清单 100%（428/428），并补上哈希、压缩、网络、进程四块底层能力
+- **crypt 系**：`crypt()` 现在与 PHP 逐字节一致，支持 `$1$`（md5-crypt）、
+  `$5$`/`$6$`（sha256/sha512-crypt，含 `rounds=1000..999999999`、最长 16 字节 salt）。
+  实现要点：md5-crypt 的 5×4+2 组编码收尾、sha-crypt 的 A 摘要**不重复**明文
+  （glibc/PHP 的写法）、`crypt_to24` 位序 `(b0<<16)|(b1<<8)|b2`。120 组随机
+  salt/口令与 `php -r 'crypt()'` 的输出 diff 完全为空。新增 `sha512()`。
+- **zlib 系**：新增 `src/core/jhp_std_zlib.c`，自带 inflate（stored/fixed/dynamic
+  三种块、canonical Huffman）、adler32、crc32 与 deflate（stored 块），因此
+  `gzcompress`/`gzuncompress`/`gzencode`/`gzdecode`/`gzdeflate`/`gzinflate`/
+  `zlib_encode`/`zlib_decode` 不再依赖 zlib。压缩结果以 **base64 文本**跨界
+  （JHP 字符串是 UTF-8，没有字节串类型）；与 PHP 双向互操作、能解 Python
+  `zlib.compress(level=1/9)`、gzip、多块与 300KB 长匹配流。
+- **网络系**：新增 `src/core/jhp_std_net.c`：`gethostbyname`、`gethostbyaddr`、
+  `checkdnsrr`（A/AAAA/ANY）、`fsockopen`/`pfsockopen`（TCP + 超时，
+  POSIX `fdopen`、Windows `_open_osfhandle`+`_fdopen` 接进统一句柄表，可直接
+  `fread`/`fwrite`/`stream_get_contents`/`fclose`）、`get_headers`，以及
+  `file_get_contents("http://…")`。请求器支持 GET/HEAD/POST、chunked 解码、
+  最多 5 次 3xx 跳转；**没有 TLS 后端，`https://` 返回 false**，文档已写明。
+- **进程系**：新增 `src/core/jhp_std_proc.c`：`proc_open`/`proc_close` 走
+  `popen`（要求 `2 => ['pipe','w']` 时合并 stderr），管道进入同一张句柄表，
+  `$pipes[1]` 可以直接读；句柄表新增 `kind`，`fclose` 对 popen 流改用 `pclose`。
+- **变量/函数/类**：`compact()` 由编译器把全字面量参数重写成对象字面量
+  （模板顶层的 `var` 取得到），其余形态回落到全局命名空间；`extract()`、
+  `get_defined_vars()` 同样以全局命名空间为准。`func_get_args()`/
+  `func_num_args()`/`func_get_arg(n)` 由编译器展开成所在函数的 `arguments`，
+  在顶层没有 `arguments` 时安全返回 `[]`/`0`/`false`。新增
+  `interface_exists()` + `jhp_declare_interface()`（JS 无接口，按登记表判断）。
+- **metaphone()**：纯 JS 实现，与 PHP `metaphone()` 在 2048 词表上 98.3% 逐词一致
+  （差异集中在 `-ough/-ight/-hhea` 这类 PHP 自身的特例词）。
+- 覆盖率从 405/428 走到 **428/428（100.0%）**，`tools/php_coverage.py` 复核
+  通过；新增 `tests/cases/functions.jhp`（40 条断言，ctest 20/20）。
+- Windows 侧新增 `ws2_32` 链接；`jhp_std_proc.c` 在 `_WIN32` 下走 `_popen`。
+
 ## 0.9.14
 
 修 0.9.13 在 Windows 上跑覆盖率步骤时的崩溃

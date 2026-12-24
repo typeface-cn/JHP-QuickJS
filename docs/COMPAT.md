@@ -203,6 +203,27 @@ UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
 - `include` 后面没有路径（如 `echo include`）现在是编译错误 `empty include path`；
   此前这种写法会让编译器原地打转。
 
+## 0.9.15 补充（补齐手册函数面）
+
+- `crypt()` 支持 `$1$`/`$5$`/`$6$`（含 `rounds=`），输出与 PHP 8.1 逐字节一致；
+  新增 `sha512()`。
+- 压缩族 `gzcompress`/`gzuncompress`/`gzencode`/`gzdecode`/`gzdeflate`/`gzinflate`
+  自带 inflate/deflate，不链接 zlib；载荷以 **base64 文本**跨界（JHP 字符串是 UTF-8，
+  没有字节串），落盘后可直接 `gzuncompress(file_get_contents(...))` 读回来。
+- 新增 socket 层：`fsockopen`/`pfsockopen` 的句柄接进统一文件句柄表，
+  `fread`/`fwrite`/`stream_get_contents`/`fclose` 都能用；`gethostbyname`/
+  `gethostbyaddr`/`checkdnsrr`（A/AAAA/ANY）；`get_headers()` 与
+  `file_get_contents("http://…")` 走内置 http 客户端（GET/HEAD/POST、chunked、
+  最多 5 次跳转）。**没有 TLS：`https://` 返回 `false`。**
+- `proc_open()`/`proc_close()` 用 `popen` 实现，支持把 stderr 合进同一条管道
+  （`2 => ['pipe','w']`）；不支持写 stdin 与 `proc_get_status()`。
+- `compact('a','b')` 由编译器展开成对象字面量（局部变量也取得到），
+  `extract()`/`get_defined_vars()` 以全局命名空间为准；
+  `func_get_args()`/`func_num_args()`/`func_get_arg(n)` 由编译器展开成所在函数的
+  `arguments`，模板顶层安全返回 `[]`/`0`/`false`。
+- `interface_exists()` 配合 `jhp_declare_interface()`：JS 没有接口，按登记表判断。
+- `metaphone()` 是 JS 实现，2048 词表上与 PHP 98.3% 一致（`-ough/-ight` 等特例除外）。
+
 ## 0.9.3 补充（嵌入 SAPI）
 
 - `libjhp` 的 `sapi.name` 是 `embed`，与 `apache` 一样使用虚拟 cwd：脚本里的相对路径按

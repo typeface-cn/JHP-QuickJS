@@ -5,6 +5,9 @@
 #include "jhp_internal.h"
 
 #include <stdio.h>
+#ifdef _WIN32
+#  define pclose _pclose
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -472,12 +475,49 @@ static jhp_file_handle *get_handle(jhp_request *r, int idx)
     return &r->files[idx];
 }
 
+/* Shared with jhp_std_net.c (sockets) and jhp_std_proc.c (pipes): hand out a
+   slot in the request's handle table for an already opened FILE*. */
+int jhp_file_slot_kind(jhp_request *r, FILE *f, int kind)
+{
+    int i, slot = -1;
+
+    if (!r || !f)
+        return -1;
+    for (i = 0; i < r->file_count; i++) {
+        if (!r->files[i].used) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        if (r->file_count == r->file_cap) {
+            int ncap = r->file_cap ? r->file_cap * 2 : 8;
+            jhp_file_handle *nf = (jhp_file_handle *)realloc(
+                r->files, (size_t)ncap * sizeof(jhp_file_handle));
+            if (!nf)
+                return -1;
+            r->files = nf;
+            r->file_cap = ncap;
+        }
+        slot = r->file_count++;
+    }
+    r->files[slot].fp = f;
+    r->files[slot].used = 1;
+    r->files[slot].kind = kind;
+    return slot;
+}
+
+int jhp_file_slot(jhp_request *r, FILE *f)
+{
+    return jhp_file_slot_kind(r, f, JHP_HANDLE_FILE);
+}
+
 static JSValue js_fopen(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     jhp_request *r = req_of(ctx);
     char *path, *mode;
     FILE *f;
-    int i, slot = -1;
+    int slot;
 
     (void)this_val;
     if (!r || argc < 2)
@@ -494,28 +534,11 @@ static JSValue js_fopen(JSContext *ctx, JSValueConst this_val, int argc, JSValue
     free(mode);
     if (!f)
         return JS_FALSE;
-    for (i = 0; i < r->file_count; i++) {
-        if (!r->files[i].used) {
-            slot = i;
-            break;
-        }
-    }
+    slot = jhp_file_slot(r, f);
     if (slot < 0) {
-        if (r->file_count == r->file_cap) {
-            int ncap = r->file_cap ? r->file_cap * 2 : 8;
-            jhp_file_handle *nf = (jhp_file_handle *)realloc(
-                r->files, (size_t)ncap * sizeof(jhp_file_handle));
-            if (!nf) {
-                fclose(f);
-                return JS_FALSE;
-            }
-            r->files = nf;
-            r->file_cap = ncap;
-        }
-        slot = r->file_count++;
+        fclose(f);
+        return JS_FALSE;
     }
-    r->files[slot].fp = f;
-    r->files[slot].used = 1;
     return JS_NewInt32(ctx, slot);
 }
 
@@ -589,9 +612,13 @@ static JSValue js_fclose(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     h = get_handle(r, idx);
     if (!h)
         return JS_FALSE;
-    fclose((FILE *)h->fp);
+    if (h->kind == JHP_HANDLE_PROC)
+        pclose((FILE *)h->fp);      /* popen() streams need pclose() */
+    else
+        fclose((FILE *)h->fp);
     h->fp = NULL;
     h->used = 0;
+    h->kind = JHP_HANDLE_FILE;
     return JS_TRUE;
 }
 

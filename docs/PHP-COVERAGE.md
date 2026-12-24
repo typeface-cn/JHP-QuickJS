@@ -21,56 +21,55 @@ python3 tools/php_coverage.py --missing  # 只列缺口，方便照着补
 python3 tools/php_coverage.py --strict   # 有缺口就退出码 1（可接进 CI）
 ```
 
-## 当前结果（0.9.14）
+## 当前结果（0.9.15）
 
 ```
-字符串           66/67   98.5%  missing: metaphone
-数组            61/63   96.8%  missing: compact extract
+字符串           67/67  100.0%
+数组            63/63  100.0%
 数学            52/52  100.0%
 日期时间          14/14  100.0%
 文件系统          60/60  100.0%
 目录             5/5   100.0%
-程序执行           6/8    75.0%  missing: proc_open proc_close
+程序执行           8/8   100.0%
 错误处理           7/7   100.0%
 输出控制           8/8   100.0%
-变量处理          26/29   89.7%  missing: compact extract get_defined_vars
-类与对象          11/12   91.7%  missing: interface_exists
-函数处理           3/6    50.0%  missing: func_get_args func_num_args func_get_arg
+变量处理          29/29  100.0%
+类与对象          12/12  100.0%
+函数处理           6/6   100.0%
 正则             8/8   100.0%
 JSON           4/4   100.0%
-哈希            12/13   92.3%  missing: crypt
+哈希            13/13  100.0%
 URL            9/9   100.0%
-HTTP           6/7    85.7%  missing: get_headers
+HTTP           7/7   100.0%
 Session        7/7   100.0%
 多字节字符串         9/9   100.0%
 杂项            19/19  100.0%
 字符类型检测         8/8   100.0%
 过滤器            4/4   100.0%
-压缩             0/4     0.0%  missing: gzcompress gzuncompress gzencode gzdecode
-网络             0/5     0.0%  missing: gethostbyname gethostbyaddr checkdnsrr fsockopen pfsockopen
-TOTAL        405/428  94.6%
-JHP exposes 508 global names
+压缩             4/4   100.0%
+网络             5/5   100.0%
+TOTAL        428/428 100.0%
+JHP exposes 543 global names
 ```
 
-## 缺口清单（按类目计 23 项，去重 21 个函数名）
+0.9.15 补掉的 21 个名字（0.9.14 时还是 405/428）：
 
-| 缺口 | 类目 | 原因 | 可用替代 |
-| --- | --- | --- | --- |
-| `compact` `extract` `get_defined_vars` | 数组 / 变量处理 | 需要读写"当前函数的局部作用域"。JS 没有把局部变量列表暴露给函数的手段，QuickJS 也没有反射 API | 自己写 `{a: a, b: b}`；模板参数用 `$GLOBALS` / `globalThis` |
-| `func_get_args` `func_num_args` `func_get_arg` | 函数处理 | 同上，JS 里 `arguments` 已废弃且箭头函数没有：直接用 ES6 剩余参数 `function f(...args)` | `...args` |
-| `proc_open` `proc_close` | 程序执行 | 需要 pipe + 进程句柄的完整生命周期；JHP 只做一次性捕获输出 | `exec()` / `shell_exec()` / `system()` / `passthru()` |
-| `interface_exists` | 类与对象 | JS 没有 interface；模板里的 `class` 声明也不挂到 `globalThis`（见 COMPAT.md） | `class_exists()`、`typeof X === 'function'` |
-| `metaphone` | 字符串 | 需要一张几百行的音素规则表，收益极低 | `soundex()` 已有 |
-| `crypt` | 哈希 | 只覆盖 DES/MD5-crypt 的历史格式，PHP 自己也不推荐 | `password_hash()` / `password_verify()`（有） |
-| `get_headers` | HTTP | 依赖 socket 层 | 运行时自己不发 HTTP 请求，交给 `curl`/外部命令 |
-| `gzcompress` `gzuncompress` `gzencode` `gzdecode` | 压缩 | 需要 zlib；JHP 刻意不引入除 QuickJS 外的第三方库 | 用带 zlib 的宿主程序处理，或自己写 ext 挂 zlib |
-| `gethostbyname` `gethostbyaddr` `checkdnsrr` `fsockopen` `pfsockopen` | 网络 | 同上，JHP 没有 socket 层（这也是它体积小的原因） | Web 侧用 `$_SERVER` / SAPI 已有信息；出网交给外部进程 |
+| 名字 | 落地方式 | 说明 |
+| --- | --- | --- |
+| `crypt` | C（`jhp_std_hash.c`） | `$1$`/`$5$`/`$6$`，含 `rounds=`，与 PHP 逐字节一致 |
+| `sha512` | C | 新增加密原语 |
+| `gzcompress` `gzuncompress` `gzencode` `gzdecode` | C（`jhp_std_zlib.c`） | 自带 inflate/deflate，载荷以 base64 文本跨界 |
+| `gethostbyname` `gethostbyaddr` `checkdnsrr` | C（`jhp_std_net.c`） | `checkdnsrr` 认 A/AAAA/ANY |
+| `fsockopen` `pfsockopen` | C | TCP + 超时；返回的句柄能直接 `fread`/`fwrite`/`fclose` |
+| `get_headers` | C + prelude | 走内置 http 客户端，`format=1` 返回顺序数组 |
+| `proc_open` `proc_close` | C（`jhp_std_proc.c`） | `popen` 管道，`$pipes[1]` 可读，stderr 可合并 |
+| `compact` | 编译器 + prelude | 全字面量参数展开成对象字面量，能取到局部变量 |
+| `extract` `get_defined_vars` | prelude | 以全局命名空间为准 |
+| `func_get_args` `func_num_args` `func_get_arg` | 编译器展开 | 变成所在函数的 `arguments`，顶层安全返回空 |
+| `interface_exists` | prelude | 配合 `jhp_declare_interface()` 登记表 |
+| `metaphone` | prelude（JS） | 与 PHP 在 2048 词表上 98.3% 一致 |
 
-除此之外 405 项都有对应实现，其中相当一部分连名字都和 PHP 一致；
-少量不一致的（例如 `phpinfo()` 在 JHP 里叫 `jhpinfo()`，`header()` 的参数语义
-按 SAPI 收敛）在 `docs/COMPAT.md` 里逐条说明。
-
-## 与 PHP 语义不同的三处（容易踩）
+## 与 PHP 语义不同的地方（容易踩）
 
 1. **字符串是 UTF-8 文本，不是字节数组。** `strlen("中文")` 是 6（UTF-8 字节数，
    和 PHP 相同），但 `bin2hex()` 走 UTF-8 字节视图，`hex2bin()` 反向拼出来的
@@ -79,6 +78,21 @@ JHP exposes 508 global names
    结果仍是 UTF-8 文本——JHP 没有"字节串"类型可以交回 Latin-1 原始字节。
 3. **模板里的 `class` / `function` 声明不污染全局。** 要按名字查（`class_exists('X')`、
    `is_a($o, 'X')`）得先 `globalThis.X = X;`。
+
+4. **压缩结果是 base64 文本，不是二进制串。** `gzcompress()` 返回 zlib 流的
+   base64；`gzuncompress()` 接收 base64。要落盘就存这段文本，
+   `gzuncompress(file_get_contents($p))` 原样能读回来（用 PHP 打开同一个文件则
+   要先 `base64_decode`）。
+5. **出网只有明文 HTTP。** 运行时没有 TLS 后端，`https://` 的
+   `file_get_contents()`/`get_headers()` 返回 `false`；需要 TLS 时用
+   `fsockopen` 之外的外部进程，或在宿主侧做。
+6. **`compact`/`extract`/`get_defined_vars` 的作用域是全局。**
+   `compact('a','b')` 这种全字面量写法由编译器就地展开，函数内的局部变量也取得到；
+   传变量或对象时按全局命名空间查找。
+7. **`metaphone()` 是近似实现。** 常见词与 PHP 逐词一致，`-ough/-ight/-hhea`
+   这类 PHP 自己带特例的词会有出入。
+8. **`proc_open()` 只提供可读管道。** 不支持向子进程写 stdin，也不支持
+   `proc_get_status()` 这类轮询接口；退出码由 `proc_close()` 返回。
 
 ## 维护方式
 

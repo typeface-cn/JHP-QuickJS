@@ -256,7 +256,7 @@ JHP_EXT_ENTRY(my_module)
 `session_*`、`header()`、`preg_*`、`json_*`、`md5/sha1/hash_hmac`、`date/strtotime` 等）。
 
 `docs/PHP-COVERAGE.md` 是"PHP 手册里模板会用的函数，JHP 有没有对应物"的覆盖矩阵：
-按手册 23 个类目对位 **405/428（94.6%）**，还缺的 21 个函数逐条写了原因。矩阵不是手抄的，
+按手册 25 个类目对位 **428/428（100%）**，逐个函数写了落地方式。矩阵不是手抄的，
 `python3 tools/php_coverage.py` 现算（`--missing` 列缺口，`--strict` 可当 CI 门槛）。
 
 ## 目录结构

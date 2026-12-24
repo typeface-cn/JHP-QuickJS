@@ -21,7 +21,11 @@ typedef struct {
 typedef struct jhp_file_handle {
     void *fp;               /* FILE* */
     int   used;
+    int   kind;             /* JHP_HANDLE_FILE / JHP_HANDLE_PROC */
 } jhp_file_handle;
+
+#define JHP_HANDLE_FILE 0
+#define JHP_HANDLE_PROC 1
 
 struct jhp_request {
     const jhp_sapi *sapi;
@@ -129,6 +133,11 @@ int         jhp_install_fs(JSContext *ctx, jhp_request *r);
 int         jhp_install_sys(JSContext *ctx, jhp_request *r);
 int         jhp_install_os(JSContext *ctx);
 int         jhp_install_hash(JSContext *ctx);
+int         jhp_install_zlib(JSContext *ctx);
+int         jhp_install_net(JSContext *ctx, jhp_request *r);
+int         jhp_install_proc(JSContext *ctx, jhp_request *r);
+int         jhp_file_slot(jhp_request *r, FILE *f);
+int         jhp_file_slot_kind(jhp_request *r, FILE *f, int kind);
 int         jhp_install_http(JSContext *ctx, jhp_request *r);
 
 /* util */

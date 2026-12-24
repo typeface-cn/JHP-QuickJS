@@ -669,6 +669,459 @@ static JSValue js_crc32(JSContext *ctx, JSValueConst this_val, int argc, JSValue
     return JS_NewInt64(ctx, (int64_t)(crc ^ 0xffffffffu));
 }
 
+
+/* ------------------------------------------------------------------ */
+/* SHA-512                                                             */
+/* ------------------------------------------------------------------ */
+typedef struct {
+    uint64_t state[8];
+    uint64_t count;
+    unsigned char buffer[128];
+} sha512_ctx;
+
+#define ROTR64(x, n) (((x) >> (n)) | ((x) << (64 - (n))))
+
+static const uint64_t sha512_k[80] = {
+    0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL, 0xb5c0fbcfec4d3b2fULL, 0xe9b5dba58189dbbcULL,
+    0x3956c25bf348b538ULL, 0x59f111f1b605d019ULL, 0x923f82a4af194f9bULL, 0xab1c5ed5da6d8118ULL,
+    0xd807aa98a3030242ULL, 0x12835b0145706fbeULL, 0x243185be4ee4b28cULL, 0x550c7dc3d5ffb4e2ULL,
+    0x72be5d74f27b896fULL, 0x80deb1fe3b1696b1ULL, 0x9bdc06a725c71235ULL, 0xc19bf174cf692694ULL,
+    0xe49b69c19ef14ad2ULL, 0xefbe4786384f25e3ULL, 0x0fc19dc68b8cd5b5ULL, 0x240ca1cc77ac9c65ULL,
+    0x2de92c6f592b0275ULL, 0x4a7484aa6ea6e483ULL, 0x5cb0a9dcbd41fbd4ULL, 0x76f988da831153b5ULL,
+    0x983e5152ee66dfabULL, 0xa831c66d2db43210ULL, 0xb00327c898fb213fULL, 0xbf597fc7beef0ee4ULL,
+    0xc6e00bf33da88fc2ULL, 0xd5a79147930aa725ULL, 0x06ca6351e003826fULL, 0x142929670a0e6e70ULL,
+    0x27b70a8546d22ffcULL, 0x2e1b21385c26c926ULL, 0x4d2c6dfc5ac42aedULL, 0x53380d139d95b3dfULL,
+    0x650a73548baf63deULL, 0x766a0abb3c77b2a8ULL, 0x81c2c92e47edaee6ULL, 0x92722c851482353bULL,
+    0xa2bfe8a14cf10364ULL, 0xa81a664bbc423001ULL, 0xc24b8b70d0f89791ULL, 0xc76c51a30654be30ULL,
+    0xd192e819d6ef5218ULL, 0xd69906245565a910ULL, 0xf40e35855771202aULL, 0x106aa07032bbd1b8ULL,
+    0x19a4c116b8d2d0c8ULL, 0x1e376c085141ab53ULL, 0x2748774cdf8eeb99ULL, 0x34b0bcb5e19b48a8ULL,
+    0x391c0cb3c5c95a63ULL, 0x4ed8aa4ae3418acbULL, 0x5b9cca4f7763e373ULL, 0x682e6ff3d6b2b8a3ULL,
+    0x748f82ee5defb2fcULL, 0x78a5636f43172f60ULL, 0x84c87814a1f0ab72ULL, 0x8cc702081a6439ecULL,
+    0x90befffa23631e28ULL, 0xa4506cebde82bde9ULL, 0xbef9a3f7b2c67915ULL, 0xc67178f2e372532bULL,
+    0xca273eceea26619cULL, 0xd186b8c721c0c207ULL, 0xeada7dd6cde0eb1eULL, 0xf57d4f7fee6ed178ULL,
+    0x06f067aa72176fbaULL, 0x0a637dc5a2c898a6ULL, 0x113f9804bef90daeULL, 0x1b710b35131c471bULL,
+    0x28db77f523047d84ULL, 0x32caab7b40c72493ULL, 0x3c9ebe0a15c9bebcULL, 0x431d67c49c100d4cULL,
+    0x4cc5d4becb3e42b6ULL, 0x597f299cfc657e2aULL, 0x5fcb6fab3ad6faecULL, 0x6c44198c4a475817ULL};
+
+static void sha512_transform(uint64_t state[8], const unsigned char block[128])
+{
+    uint64_t w[80], a, b, c, d, e, f, g, h;
+    int i;
+
+    for (i = 0; i < 16; i++) {
+        w[i] = ((uint64_t)block[i * 8] << 56) | ((uint64_t)block[i * 8 + 1] << 48) |
+               ((uint64_t)block[i * 8 + 2] << 40) | ((uint64_t)block[i * 8 + 3] << 32) |
+               ((uint64_t)block[i * 8 + 4] << 24) | ((uint64_t)block[i * 8 + 5] << 16) |
+               ((uint64_t)block[i * 8 + 6] << 8) | (uint64_t)block[i * 8 + 7];
+    }
+    for (i = 16; i < 80; i++) {
+        uint64_t s0 = ROTR64(w[i - 15], 1) ^ ROTR64(w[i - 15], 8) ^ (w[i - 15] >> 7);
+        uint64_t s1 = ROTR64(w[i - 2], 19) ^ ROTR64(w[i - 2], 61) ^ (w[i - 2] >> 6);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    a = state[0]; b = state[1]; c = state[2]; d = state[3];
+    e = state[4]; f = state[5]; g = state[6]; h = state[7];
+    for (i = 0; i < 80; i++) {
+        uint64_t S1 = ROTR64(e, 14) ^ ROTR64(e, 18) ^ ROTR64(e, 41);
+        uint64_t ch = (e & f) ^ (~e & g);
+        uint64_t t1 = h + S1 + ch + sha512_k[i] + w[i];
+        uint64_t S0 = ROTR64(a, 28) ^ ROTR64(a, 34) ^ ROTR64(a, 39);
+        uint64_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint64_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    state[0] += a; state[1] += b; state[2] += c; state[3] += d;
+    state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+}
+
+static void sha512_init(sha512_ctx *c)
+{
+    c->count = 0;
+    c->state[0] = 0x6a09e667f3bcc908ULL; c->state[1] = 0xbb67ae8584caa73bULL;
+    c->state[2] = 0x3c6ef372fe94f82bULL; c->state[3] = 0xa54ff53a5f1d36f1ULL;
+    c->state[4] = 0x510e527fade682d1ULL; c->state[5] = 0x9b05688c2b3e6c1fULL;
+    c->state[6] = 0x1f83d9abfb41bd6bULL; c->state[7] = 0x5be0cd19137e2179ULL;
+}
+
+static void sha512_update(sha512_ctx *c, const unsigned char *data, size_t len)
+{
+    size_t idx = (size_t)(c->count & 127), i;
+    c->count += len;
+    for (i = 0; i < len; i++) {
+        c->buffer[idx++] = data[i];
+        if (idx == 128) {
+            sha512_transform(c->state, c->buffer);
+            idx = 0;
+        }
+    }
+}
+
+static void sha512_final(sha512_ctx *c, unsigned char out[64])
+{
+    unsigned char pad[144];
+    size_t idx = (size_t)(c->count & 127);
+    uint64_t bits = c->count * 8;
+    size_t padlen = idx < 112 ? 112 - idx : 240 - idx;
+    int i;
+
+    memset(pad, 0, sizeof(pad));
+    pad[0] = 0x80;
+    /* the 128-bit length field: high 64 bits stay zero for any real input */
+    for (i = 0; i < 8; i++)
+        pad[padlen + 8 + (size_t)i] = (unsigned char)(bits >> (56 - 8 * i));
+    sha512_update(c, pad, padlen + 16);
+    for (i = 0; i < 8; i++) {
+        out[i * 8] = (unsigned char)(c->state[i] >> 56);
+        out[i * 8 + 1] = (unsigned char)(c->state[i] >> 48);
+        out[i * 8 + 2] = (unsigned char)(c->state[i] >> 40);
+        out[i * 8 + 3] = (unsigned char)(c->state[i] >> 32);
+        out[i * 8 + 4] = (unsigned char)(c->state[i] >> 24);
+        out[i * 8 + 5] = (unsigned char)(c->state[i] >> 16);
+        out[i * 8 + 6] = (unsigned char)(c->state[i] >> 8);
+        out[i * 8 + 7] = (unsigned char)(c->state[i]);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* crypt(): md5-crypt ($1$), sha256-crypt ($5$), sha512-crypt ($6$)     */
+/* ------------------------------------------------------------------ */
+typedef struct {
+    int kind;                                /* 0=md5 1=sha256 2=sha512 */
+    union {
+        md5_ctx    m;
+        sha256_ctx s2;
+        sha512_ctx s5;
+    } u;
+} dig_ctx;
+
+static size_t dig_len(int kind)
+{
+    return kind == 0 ? 16 : (kind == 1 ? 32 : 64);
+}
+
+static void dig_init(dig_ctx *d, int kind)
+{
+    d->kind = kind;
+    if (kind == 0)
+        md5_init(&d->u.m);
+    else if (kind == 1)
+        sha256_init(&d->u.s2);
+    else
+        sha512_init(&d->u.s5);
+}
+
+static void dig_update(dig_ctx *d, const void *p, size_t n)
+{
+    if (!n)
+        return;
+    if (d->kind == 0)
+        md5_update(&d->u.m, (const unsigned char *)p, n);
+    else if (d->kind == 1)
+        sha256_update(&d->u.s2, (const unsigned char *)p, n);
+    else
+        sha512_update(&d->u.s5, (const unsigned char *)p, n);
+}
+
+static void dig_final(dig_ctx *d, unsigned char *out)
+{
+    unsigned char tmp[64];
+
+    if (d->kind == 0)
+        md5_final(&d->u.m, tmp);
+    else if (d->kind == 1)
+        sha256_final(&d->u.s2, tmp);
+    else
+        sha512_final(&d->u.s5, tmp);
+    memcpy(out, tmp, dig_len(d->kind));
+}
+
+static const char crypt_b64[] =
+    "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+static void crypt_to64(char **out, unsigned int v, int n)
+{
+    while (n-- > 0) {
+        *(*out)++ = crypt_b64[v & 0x3f];
+        v >>= 6;
+    }
+}
+
+/* w = (first << 16) | (second << 8) | third, emitted least-significant 6 bits
+   first - the order md5-crypt and sha-crypt both use. */
+static void crypt_to24(char **out, unsigned char b0, unsigned char b1, unsigned char b2, int n)
+{
+    unsigned int w = ((unsigned int)b0 << 16) | ((unsigned int)b1 << 8) | (unsigned int)b2;
+    crypt_to64(out, w, n);
+}
+
+/* $1$ - FreeBSD md5crypt (1000 rounds) */
+static void md5_crypt(const char *pw, size_t pwlen, const char *salt, size_t saltlen, char *out)
+{
+    unsigned char alt[16];
+    dig_ctx c, c1;
+    char *p = out;
+    size_t pl, i;
+
+    dig_init(&c, 0);
+    dig_update(&c, pw, pwlen);
+    dig_update(&c, "$1$", 3);
+    dig_update(&c, salt, saltlen);
+
+    /* MD5(pw, salt, pw), appended in 16-byte slices */
+    dig_init(&c1, 0);
+    dig_update(&c1, pw, pwlen);
+    dig_update(&c1, salt, saltlen);
+    dig_update(&c1, pw, pwlen);
+    dig_final(&c1, alt);
+    for (pl = pwlen; pl > 0; pl = (pl > 16 ? pl - 16 : 0))
+        dig_update(&c, alt, pl > 16 ? 16 : pl);
+
+    /* ... and one byte from the (now zeroed) digest per key bit */
+    memset(alt, 0, sizeof(alt));
+    for (i = pwlen; i != 0; i >>= 1) {
+        if (i & 1)
+            dig_update(&c, alt, 1);
+        else
+            dig_update(&c, pw, 1);
+    }
+    dig_final(&c, alt);
+
+    for (i = 0; i < 1000; i++) {
+        dig_init(&c1, 0);
+        if (i & 1)
+            dig_update(&c1, pw, pwlen);
+        else
+            dig_update(&c1, alt, 16);
+        if (i % 3)
+            dig_update(&c1, salt, saltlen);
+        if (i % 7)
+            dig_update(&c1, pw, pwlen);
+        if (i & 1)
+            dig_update(&c1, alt, 16);
+        else
+            dig_update(&c1, pw, pwlen);
+        dig_final(&c1, alt);
+    }
+
+    memcpy(p, "$1$", 3);
+    p += 3;
+    memcpy(p, salt, saltlen);
+    p += saltlen;
+    *p++ = '$';
+    crypt_to24(&p, alt[0], alt[6], alt[12], 4);
+    crypt_to24(&p, alt[1], alt[7], alt[13], 4);
+    crypt_to24(&p, alt[2], alt[8], alt[14], 4);
+    crypt_to24(&p, alt[3], alt[9], alt[15], 4);
+    crypt_to24(&p, alt[4], alt[10], alt[5], 4);
+    crypt_to64(&p, alt[11], 2);
+    *p = '\0';
+}
+
+/* $5$ (sha256) and $6$ (sha512) - one core, two permutations */
+static const unsigned char sha256_perm[10][3] = {
+    {0, 10, 20}, {21, 1, 11}, {12, 22, 2}, {3, 13, 23}, {24, 4, 14},
+    {15, 25, 5}, {6, 16, 26}, {27, 7, 17}, {18, 28, 8}, {9, 19, 29}};
+static const unsigned char sha512_perm[21][3] = {
+    {0, 21, 42},  {22, 43, 1},  {44, 2, 23},  {3, 24, 45},  {25, 46, 4},
+    {47, 5, 26},  {6, 27, 48},  {28, 49, 7},  {50, 8, 29},  {9, 30, 51},
+    {31, 52, 10}, {53, 11, 32}, {12, 33, 54}, {34, 55, 13}, {56, 14, 35},
+    {15, 36, 57}, {37, 58, 16}, {59, 17, 38}, {18, 39, 60}, {40, 61, 19},
+    {62, 20, 41}};
+static void sha_crypt(int kind, const char *pw, size_t pwlen, const char *salt,
+                      size_t saltlen, unsigned long rounds, int explicit_rounds, char *out)
+{
+    unsigned char alt[64], temp[64];
+    unsigned char *p_bytes, *s_bytes;
+    dig_ctx c;
+    size_t dlen = dig_len(kind), cnt, i;
+    char *p = out;
+
+    p_bytes = (unsigned char *)malloc(pwlen ? pwlen : 1);
+    s_bytes = (unsigned char *)malloc(saltlen ? saltlen : 1);
+    if (!p_bytes || !s_bytes) {
+        free(p_bytes);
+        free(s_bytes);
+        *out = '\0';
+        return;
+    }
+
+    dig_init(&c, kind);
+    dig_update(&c, pw, pwlen);
+    dig_update(&c, salt, saltlen);
+    dig_update(&c, pw, pwlen);
+    dig_final(&c, alt);
+
+    /* A = H(key, salt, B-slices, key-bit loop); note that unlike md5-crypt the
+       key is not repeated here - that is what glibc/PHP do. */
+    dig_init(&c, kind);
+    dig_update(&c, pw, pwlen);
+    dig_update(&c, salt, saltlen);
+    for (cnt = pwlen; cnt > dlen; cnt -= dlen)
+        dig_update(&c, alt, dlen);
+    dig_update(&c, alt, cnt);
+    for (cnt = pwlen; cnt > 0; cnt >>= 1) {
+        if ((cnt & 1) != 0)
+            dig_update(&c, alt, dlen);
+        else
+            dig_update(&c, pw, pwlen);
+    }
+    dig_final(&c, alt);
+
+    /* P: the password repeated len(password) times, hashed, then stretched */
+    dig_init(&c, kind);
+    for (cnt = 0; cnt < pwlen; cnt++)
+        dig_update(&c, pw, pwlen);
+    dig_final(&c, temp);
+    for (i = 0; i < pwlen; i++)
+        p_bytes[i] = temp[i % dlen];
+
+    /* S: the salt repeated 16 + alt[0] times, hashed, then stretched */
+    dig_init(&c, kind);
+    for (cnt = 0; cnt < 16 + alt[0]; cnt++)
+        dig_update(&c, salt, saltlen);
+    dig_final(&c, temp);
+    for (i = 0; i < saltlen; i++)
+        s_bytes[i] = temp[i % dlen];
+
+    for (cnt = 0; cnt < rounds; cnt++) {
+        dig_init(&c, kind);
+        if ((cnt & 1) != 0)
+            dig_update(&c, p_bytes, pwlen);
+        else
+            dig_update(&c, alt, dlen);
+        if (cnt % 3 != 0)
+            dig_update(&c, s_bytes, saltlen);
+        if (cnt % 7 != 0)
+            dig_update(&c, p_bytes, pwlen);
+        if ((cnt & 1) != 0)
+            dig_update(&c, alt, dlen);
+        else
+            dig_update(&c, p_bytes, pwlen);
+        dig_final(&c, alt);
+    }
+
+    *p++ = '$';
+    *p++ = kind == 1 ? '5' : '6';
+    *p++ = '$';
+    if (explicit_rounds) {
+        char rb[32];
+        int n = 0, k;
+        unsigned long r = rounds;
+        char tmp[32];
+        while (r) { tmp[n++] = (char)('0' + (r % 10)); r /= 10; }
+        for (k = 0; k < n; k++) rb[k] = tmp[n - 1 - k];
+        rb[n] = '\0';
+        p += sprintf(p, "rounds=%s$", rb);
+    }
+    memcpy(p, salt, saltlen);
+    p += saltlen;
+    *p++ = '$';
+    if (kind == 1) {
+        int idx;
+        for (idx = 0; idx < 10; idx++)
+            crypt_to24(&p, alt[sha256_perm[idx][0]], alt[sha256_perm[idx][1]],
+                       alt[sha256_perm[idx][2]], 4);
+        crypt_to24(&p, 0, alt[31], alt[30], 3);
+    } else {
+        int idx;
+        for (idx = 0; idx < 21; idx++)
+            crypt_to24(&p, alt[sha512_perm[idx][0]], alt[sha512_perm[idx][1]],
+                       alt[sha512_perm[idx][2]], 4);
+        crypt_to24(&p, 0, 0, alt[63], 2);
+    }
+    *p = '\0';
+    free(p_bytes);
+    free(s_bytes);
+}
+
+static const char *cstr_arg(JSContext *ctx, int argc, JSValueConst *argv, int idx, size_t *len)
+{
+    if (idx >= argc || !len)
+        return NULL;
+    *len = 0;
+    return JS_ToCStringLen(ctx, len, argv[idx]);
+}
+
+static JSValue js_crypt(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    size_t pwlen = 0, saltlen = 0;
+    const char *pw = cstr_arg(ctx, argc, argv, 0, &pwlen);
+    const char *salt = argc >= 2 ? cstr_arg(ctx, argc, argv, 1, &saltlen) : NULL;
+    char out[256];
+    JSValue r;
+
+    (void)this_val;
+    out[0] = '\0';
+    /* Only the modular formats are offered: PHP's bare two-character DES salt
+       and bcrypt/argon salts return "*0" (documented in docs/COMPAT.md). */
+    if (pw && salt && saltlen >= 3 && salt[0] == '$' && salt[2] == '$') {
+        if (salt[1] == '1') {
+            size_t sl = 0;
+            const char *sp = salt + 3;
+            while (sl < 8 && sp[sl] && sp[sl] != '$')
+                sl++;
+            if (sl > 0)
+                md5_crypt(pw, pwlen, sp, sl, out);
+        } else if (salt[1] == '5' || salt[1] == '6') {
+            int kind = salt[1] == '5' ? 1 : 2;
+            const char *sp = salt + 3;
+            unsigned long rounds = 5000;
+            int explicit_rounds = 0;
+            size_t sl = 0;
+            if (strncmp(sp, "rounds=", 7) == 0) {
+                const char *q = sp + 7;
+                unsigned long v = 0;
+                while (*q >= '0' && *q <= '9') {
+                    v = v * 10 + (unsigned long)(*q - '0');
+                    q++;
+                }
+                if (*q != '$')
+                    v = 0;
+                if (v > 0) {
+                    if (v < 1000)
+                        v = 1000;
+                    if (v > 999999999UL)
+                        v = 999999999UL;
+                    rounds = v;
+                    explicit_rounds = 1;
+                    sp = q + 1;
+                }
+            }
+            while (sl < 16 && sp[sl] && sp[sl] != '$')
+                sl++;
+            if (sl > 0)
+                sha_crypt(kind, pw, pwlen, sp, sl, rounds, explicit_rounds, out);
+        }
+    }
+    if (pw)
+        JS_FreeCString(ctx, pw);
+    if (salt)
+        JS_FreeCString(ctx, salt);
+    if (!out[0])
+        return JS_NewString(ctx, "*0");
+    r = JS_NewString(ctx, out);
+    return r;
+}
+
+static JSValue js_sha512(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    const char *s;
+    size_t len = 0;
+    unsigned char digest[64];
+    char hex[129];
+    sha512_ctx c;
+
+    (void)this_val;
+    if (argc < 1 || !(s = cstr_arg(ctx, argc, argv, 0, &len)))
+        return JS_NewString(ctx, "");
+    sha512_init(&c);
+    sha512_update(&c, (const unsigned char *)s, len);
+    sha512_final(&c, digest);
+    to_hex(digest, sizeof(digest), hex);
+    return JS_NewString(ctx, hex);
+}
+
 int jhp_install_hash(JSContext *ctx)
 {
     JSValue global = JS_GetGlobalObject(ctx);
@@ -683,6 +1136,8 @@ int jhp_install_hash(JSContext *ctx)
     JS_SetPropertyStr(ctx, o, "base64Encode", JS_NewCFunction(ctx, js_b64_encode, "base64Encode", 1));
     JS_SetPropertyStr(ctx, o, "base64Decode", JS_NewCFunction(ctx, js_b64_decode, "base64Decode", 1));
     JS_SetPropertyStr(ctx, o, "crc32", JS_NewCFunction(ctx, js_crc32, "crc32", 1));
+    JS_SetPropertyStr(ctx, o, "sha512", JS_NewCFunction(ctx, js_sha512, "sha512", 1));
+    JS_SetPropertyStr(ctx, o, "crypt", JS_NewCFunction(ctx, js_crypt, "crypt", 2));
     JS_FreeValue(ctx, o);
     JS_FreeValue(ctx, global);
     return 0;

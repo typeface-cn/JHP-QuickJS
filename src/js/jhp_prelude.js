@@ -703,6 +703,10 @@
     /* filesystem                                                         */
     /* ------------------------------------------------------------------ */
     function file_get_contents(path) {
+        if (/^https?:\/\//i.test(String(path))) {
+            var hr = J.httpFetch(String(path), 'GET', '', '', 10000);
+            return hr === false ? false : hr.body;
+        }
         var r = J.readFile(String(path));
         return r === null ? false : r;
     }
@@ -843,6 +847,7 @@
             case 's': r += pad2(s); break;
             case 'A': r += H < 12 ? 'AM' : 'PM'; break;
             case 'a': r += H < 12 ? 'am' : 'pm'; break;
+            case 'F': emit('F'); break;
             case 'D': r += DAYS[w].substring(0, 3); break;
             case 'l': r += DAYS[w]; break;
             case 'w': r += w; break;
@@ -1688,6 +1693,18 @@
         ctype_punct: ctype_punct,
         ctype_xdigit: ctype_xdigit,
         sys_getloadavg: sys_getloadavg, chown: chown,
+        crypt: crypt, sha512: sha512,
+        gzcompress: gzcompress, gzuncompress: gzuncompress, gzencode: gzencode, gzdecode: gzdecode,
+        gethostbyname: gethostbyname, gethostbyaddr: gethostbyaddr, checkdnsrr: checkdnsrr,
+        fsockopen: fsockopen, pfsockopen: pfsockopen, stream_get_contents: stream_get_contents,
+        get_headers: get_headers, proc_open: proc_open, proc_close: proc_close,
+        get_defined_vars: get_defined_vars, compact: compact, extract: extract,
+        interface_exists: interface_exists, jhp_declare_interface: jhp_declare_interface,
+        metaphone: metaphone,
+        __jhp_args: __jhp_args, __jhp_nargs: __jhp_nargs, __jhp_arg: __jhp_arg,
+        func_get_args: func_get_args, func_num_args: func_num_args, func_get_arg: func_get_arg,
+        __jhp_compact: __jhp_compact,
+        zlib_encode: zlib_encode, zlib_decode: zlib_decode, gzinflate: gzinflate, gzdeflate: gzdeflate,
         filter_var: filter_var,
         filter_input: filter_input,
         filter_has_var: filter_has_var,
@@ -2777,6 +2794,244 @@
         }
     }
     function connection_status() { return 0; }
+    function crypt(password, salt) { return J.crypt(String(password), String(salt)); }
+    function sha512(s) { return J.sha512(String(s)); }
+    /* Compressed data is returned/accepted as base64 text: JHP strings are
+       UTF-8, so raw bytes cannot cross the JS boundary. */
+    function gzcompress(data, level) { void level; return J.gzCompress(String(data)); }
+    function gzuncompress(data, maxlen) { void maxlen; return J.gzUncompress(String(data)); }
+    function gzencode(data, level) { void level; return J.gzEncode(String(data)); }
+    function gzdecode(data, maxlen) { void maxlen; return J.gzDecode(String(data)); }
+    function zlib_encode(data, enc) { void enc; return J.gzCompress(String(data)); }
+    function zlib_decode(data, maxlen) { void maxlen; return J.gzUncompress(String(data)); }
+    function gzinflate(data) { return J.inflateRaw(String(data)); }
+    function gzdeflate(data, level) { void level; return J.deflateRaw(String(data)); }
+
+    /* ---- sockets, DNS and HTTP --------------------------------------- */
+    function gethostbyname(host) { return J.gethostbyname(String(host)); }
+    function gethostbyaddr(ip) { return J.gethostbyaddr(String(ip)); }
+    function checkdnsrr(host, type) { return J.checkdnsrr(String(host), type ? String(type) : 'A'); }
+    function fsockopen(host, port, errno, errstr, timeout) {
+        void errno; void errstr;
+        var h = J.fsockopen(String(host), Number(port) || 0, Number(timeout) || 0);
+        return h === false ? false : h;
+    }
+    function pfsockopen(host, port, errno, errstr, timeout) {
+        void errno; void errstr;
+        var h = J.pfsockopen(String(host), Number(port) || 0, Number(timeout) || 0);
+        return h === false ? false : h;
+    }
+    function stream_get_contents(handle, maxlen, offset) {
+        if (offset) fseek(handle, Number(offset), 0);
+        var left = (maxlen === undefined || maxlen === null || Number(maxlen) < 0) ? -1 : Number(maxlen);
+        var out = '';
+        for (;;) {
+            var want = left < 0 ? 8192 : (left === 0 ? 0 : Math.min(8192, left));
+            if (want === 0) break;
+            var chunk = fread(handle, want);
+            if (chunk === false || chunk === null || chunk === '') break;
+            out += chunk;
+            if (left > 0) left -= chunk.length;
+        }
+        return out;
+    }
+    function get_headers(url, format) {
+        var r = J.httpFetch(String(url), 'GET', '', '', 10000);
+        if (r === false) return false;
+        var lines = ['HTTP/1.1 ' + r.status + ' ' + r.statusText];
+        for (var i = 0; i < r.headers.length; i++) lines.push(r.headers[i]);
+        if (Number(format) === 1) return lines;
+        var out = {0: lines[0]};
+        for (var j = 1; j < lines.length; j++) {
+            var idx = lines[j].indexOf(':');
+            if (idx <= 0) continue;
+            var k = lines[j].substring(0, idx), v = lines[j].substring(idx + 1).replace(/^ /, '');
+            if (out[k] === undefined) out[k] = v;
+            else if (Array.isArray(out[k])) out[k].push(v);
+            else out[k] = [out[k], v];
+        }
+        return out;
+    }
+
+    /* ---- processes ---------------------------------------------------- */
+    function proc_open(command, spec, pipes) {
+        return J.procOpen(String(command), spec || {}, pipes || {});
+    }
+    function proc_close(process) { return J.procClose(Number(process)); }
+
+    /* ---- variable handling -------------------------------------------- */
+    /* JHP has no per-frame symbol table reachable from a function, so these
+       work on the global namespace (where plain template code lives) and also
+       accept explicit objects. */
+    function get_defined_vars() {
+        var out = {};
+        for (var k in G) {
+            if (!Object.prototype.hasOwnProperty.call(G, k)) continue;
+            if (k === 'G' || k === 'J' || k === 'api') continue;
+            out[k] = G[k];
+        }
+        return out;
+    }
+    function compact() {
+        var out = {};
+        for (var i = 0; i < arguments.length; i++) {
+            var a = arguments[i];
+            if (a === null || a === undefined) continue;
+            if (typeof a === 'string') {
+                if (Object.prototype.hasOwnProperty.call(G, a)) out[a] = G[a];
+            } else if (typeof a === 'object') {
+                if (Array.isArray(a)) {
+                    for (var j = 0; j < a.length; j++)
+                        if (typeof a[j] === 'string' && Object.prototype.hasOwnProperty.call(G, a[j]))
+                            out[a[j]] = G[a[j]];
+                } else {
+                    for (var k in a)
+                        if (Object.prototype.hasOwnProperty.call(a, k)) out[k] = a[k];
+                }
+            }
+        }
+        return out;
+    }
+    function __jhp_compact(obj) {
+        var out = {};
+        for (var k in obj)
+            if (Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== undefined)
+                out[k] = obj[k];
+        return out;
+    }
+    function extract(src) {
+        if (src === null || typeof src !== 'object') return 0;
+        var n = 0;
+        for (var k in src) {
+            if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
+            G[k] = src[k];
+            n++;
+        }
+        return n;
+    }
+
+    /* ---- interfaces (registered abstract contracts) -------------------- */
+    var _jhp_interfaces = {};
+    function jhp_declare_interface(name) {
+        _jhp_interfaces[String(name).toLowerCase()] = true;
+        return true;
+    }
+    function interface_exists(name, autoload) {
+        void autoload;
+        var k = String(name).toLowerCase();
+        return _jhp_interfaces[k] === true || typeof G[String(name)] === 'function';
+    }
+
+    /* ---- argument reflection helpers (rewritten by the compiler) -------- */
+    /* The compiler rewrites calls to these three into the enclosing
+       function's `arguments`, so they only run when referenced indirectly. */
+    function func_get_args() { return []; }
+    function func_num_args() { return 0; }
+    function func_get_arg(i) { void i; return false; }
+    function __jhp_args(a) { return a ? Array.prototype.slice.call(a) : []; }
+    function __jhp_nargs(a) { return a ? a.length : 0; }
+    function __jhp_arg(a, i) {
+        i = Number(i);
+        if (!a || i < 0 || i >= a.length) return false;
+        return a[i];
+    }
+
+    /* ---- metaphone ----------------------------------------------------- */
+    /* Classic Lawrence Philips algorithm, tuned against PHP's metaphone():
+       doubled input letters collapse (except C), vowels only sound at the
+       start, GH becomes F unless it ends a "bough/dough/though" word. */
+    function metaphone(word) {
+        var w = String(word).toUpperCase().replace(/[^A-Z]/g, '');
+        if (!w) return '';
+        var n = w.length, i = 0, out = '';
+        function at(k) { return k >= 0 && k < n ? w.charAt(k) : ''; }
+        function isVowel(k) { return k >= 0 && k < n && 'AEIOU'.indexOf(w.charAt(k)) >= 0; }
+        function emit(c) { out += c; }
+        if (w.substr(0, 2) === 'AE' || w.substr(0, 2) === 'GN' || w.substr(0, 2) === 'KN' ||
+            w.substr(0, 2) === 'PN' || w.substr(0, 2) === 'WR') i = 1;
+        else if (at(0) === 'X') { emit('S'); i = 1; }
+        else if (w.substr(0, 2) === 'WH') { emit('W'); i = 2; }
+        for (; i < n; i++) {
+            var c = at(i), prev = at(i - 1), next = at(i + 1), next2 = at(i + 2);
+            if (i > 0 && c === prev && c !== 'C') continue;   /* collapsed doubles */
+            switch (c) {
+            case 'A': case 'E': case 'I': case 'O': case 'U':
+                if (i === 0 || out === '') emit(c);
+                break;
+            case 'B':
+                if (prev !== 'M') emit('B');    /* -mb- is silent */
+                break;
+            case 'C':
+                if (next === 'I' && next2 === 'A') { emit('X'); i++; }
+                else if (next === 'H') { emit('X'); i++; }
+                else if (prev === 'S' && (next === 'E' || next === 'I' || next === 'Y')) { /* silent */ }
+                else if (next === 'I' || next === 'E' || next === 'Y') emit('S');
+                else emit('K');
+                break;
+            case 'D':
+                if (next === 'G' && (next2 === 'E' || next2 === 'I' || next2 === 'Y')) { emit('J'); i += 2; }
+                else emit('T');
+                break;
+            case 'F': emit('F'); break;
+            case 'G':
+                if (next === 'H') {
+                    if (i + 2 >= n) {
+                        var p3 = at(i - 2);
+                        if (prev === 'U' && (p3 === 'B' || p3 === 'D' || p3 === 'H')) { /* silent */ }
+                        else emit('F');
+                    } else if (!isVowel(i + 2)) {
+                        emit('F');
+                    }
+                    i++;
+                } else if (next === 'N') {
+                    /* -gn- drops the g but keeps the n */
+                } else if (next === 'I' || next === 'E' || next === 'Y') {
+                    emit('J');
+                } else {
+                    emit('K');
+                }
+                break;
+            case 'H':
+                if (!isVowel(i - 1) && isVowel(i + 1)) emit('H');
+                break;
+            case 'J': emit('J'); break;
+            case 'K':
+                if (prev !== 'C') emit('K');
+                break;
+            case 'L': emit('L'); break;
+            case 'M': emit('M'); break;
+            case 'N': emit('N'); break;
+            case 'P':
+                if (next === 'H') { emit('F'); i++; } else emit('P');
+                break;
+            case 'Q': emit('K'); break;
+            case 'R': emit('R'); break;
+            case 'S':
+                if (next === 'H') { emit('X'); i++; }
+                else if (next === 'I' && (next2 === 'O' || next2 === 'A')) { emit('X'); i++; }
+                else emit('S');
+                break;
+            case 'T':
+                if (next === 'C' && next2 === 'H') { /* silent, as in "dutch" */ }
+                else if (next === 'H') { emit('0'); i++; }
+                else if (next === 'I' && (next2 === 'O' || next2 === 'A')) { emit('X'); i++; }
+                else emit('T');
+                break;
+            case 'V': emit('F'); break;
+            case 'W':
+                if (isVowel(i + 1)) emit('W');
+                break;
+            case 'X': emit('KS'); break;
+            case 'Y':
+                if (isVowel(i + 1)) emit('Y');
+                break;
+            case 'Z': emit('S'); break;
+            default: break;
+            }
+        }
+        return out;
+    }
+
     function sys_getloadavg() {
         var l = J.loadavg();
         return (l && l.length) ? l : false;
