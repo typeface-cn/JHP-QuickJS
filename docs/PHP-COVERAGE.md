@@ -21,7 +21,7 @@ python3 tools/php_coverage.py --missing  # 只列缺口，方便照着补
 python3 tools/php_coverage.py --strict   # 有缺口就退出码 1（可接进 CI）
 ```
 
-## 当前结果（0.9.16）
+## 当前结果（0.9.17）
 
 ```
 字符串           67/67  100.0%
@@ -49,8 +49,24 @@ Session        7/7   100.0%
 压缩             4/4   100.0%
 网络             5/5   100.0%
 TOTAL        428/428 100.0%
-JHP exposes 543 global names
+JHP exposes 555 global names
 ```
+
+## 行为对拍（conformance）
+
+覆盖率只保证"名字在"，不保证"行为对"。`tests/conformance/` 补上后一半：
+
+| 文件 | 作用 |
+| --- | --- |
+| `tests/conformance/cases.txt` | 269 条用例，`名字<TAB>表达式`，同一表达式在 PHP 与 JHP 上都合法 |
+| `tests/conformance/expected.txt` | PHP 8.1.2 跑出来的期望值，随仓库提交 |
+| `tools/gen_conformance.php` | 用真 PHP 重新生成期望值（`php tools/gen_conformance.php`） |
+| `tools/gen_conformance_cases.py` | 把语料编译成可运行的 `.jhp` |
+| `tools/run_conformance.py` | 跑 jhp、逐条 diff、打印 `php:` / `jhp:` 两列 |
+
+ctest 里的 `conformance` 测试就是最后一行；CI 另有同名步骤，失败时日志里能直接
+看到是哪条表达式、PHP 给什么、JHP 给什么。0.9.17 的起点是 269 条里 32 条不一致，
+全部修完后 **269/269**。
 
 0.9.15 补掉的 21 个名字（0.9.14 时还是 405/428）：
 

@@ -64,6 +64,19 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C ${{ env.JHP_BUILD_TYPE }} --output-on-failure
 
+      # ctest runs this too (test "conformance"); running it here as well keeps
+      # the per-case diff in the log when a PHP-compat regression appears, which
+      # is far easier to read than a ctest failure block.
+      - name: PHP conformance (per-case diff)
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: utf-8
+        run: >
+          python tools/run_conformance.py
+          --jhp build/bin/jhp.exe
+          --expected tests/conformance/expected.txt
+          --cases tests/conformance/cases.txt
+
       # Diffs the names the prelude + extensions register against
       # tools/php-functions.txt.  428/428 is the contract now, so this runs
       # --strict: a missing name fails the build.

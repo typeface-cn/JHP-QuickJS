@@ -86,7 +86,22 @@
     function is_null(v) { return v === null || v === undefined; }
     function is_object(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
     function is_function(v) { return typeof v === 'function'; }
-    function is_callable(v) { return typeof v === 'function'; }
+    function is_callable(v) {
+        if (typeof v === 'function') return true;
+        if (typeof v === 'string') {
+            var s = String(v), at = s.indexOf('::');
+            if (at >= 0) {
+                var holder = G[s.substring(0, at)] || userFuncs[s.substring(0, at)];
+                return !!holder && typeof holder[s.substring(at + 2)] === 'function';
+            }
+            return typeof userFuncs[s] === 'function' || typeof G[s] === 'function';
+        }
+        if (Array.isArray(v) && v.length === 2) {
+            var h = typeof v[0] === 'string' ? G[v[0]] : v[0];
+            return !!h && typeof h[v[1]] === 'function';
+        }
+        return false;
+    }
     function is_numeric(v) {
         if (typeof v === 'number') return isFinite(v);
         if (typeof v !== 'string') return false;
@@ -98,13 +113,28 @@
     function gettype(v) {
         if (v === null || v === undefined) return 'NULL';
         if (Array.isArray(v)) return 'array';
-        return typeof v;
+        if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'double';
+        if (typeof v === 'boolean') return 'boolean';
+        if (typeof v === 'string') return 'string';
+        return 'object';
     }
     function intval(v, base) {
-        if (typeof v === 'number') return v | 0;
+        if (typeof v === 'number') return v < 0 ? Math.ceil(v) : Math.floor(v);
         if (typeof v === 'boolean') return v ? 1 : 0;
         if (v === null || v === undefined) return 0;
-        var n = parseInt(String(v), base || 10);
+        var s = String(v).replace(/^\s+/, '');
+        if (!base) {
+            var m = s.match(/^([+-]?)(0[xX][0-9a-fA-F]+|0[bB][01]+)/);
+            if (m) {
+                var sign = m[1] === '-' ? -1 : 1;
+                var n0 = /^0[xX]/.test(m[2]) ? parseInt(m[2].substr(2), 16)
+                                             : parseInt(m[2].substr(2), 2);
+                return sign * n0;
+            }
+            base = 10;                     /* "012" is 12 since PHP 7 */
+        }
+        if (base === 16) s = s.replace(/^([+-]?)0[xX]/, '$1');
+        var n = parseInt(s, base);
         return isNaN(n) ? 0 : n;
     }
     function floatval(v) {
@@ -113,7 +143,13 @@
         return isNaN(n) ? 0 : n;
     }
     function strval(v) { return v === null || v === undefined ? '' : String(v); }
-    function boolval(v) { return !!v; }
+    function boolval(v) {
+        if (v === null || v === undefined || v === false) return false;
+        if (typeof v === 'number') return v !== 0;
+        if (typeof v === 'string') return v !== '' && v !== '0';
+        if (typeof v === 'object') return Object.keys(v).length > 0;
+        return true;
+    }
     function settype(obj, key, type) {
         obj[key] = type === 'integer' ? intval(obj[key]) : type === 'float' ? floatval(obj[key])
             : type === 'string' ? strval(obj[key]) : type === 'boolean' ? !!obj[key] : obj[key];
@@ -200,8 +236,17 @@
     }
     function strtolower(s) { return String(s).toLowerCase(); }
     function strtoupper(s) { return String(s).toUpperCase(); }
-    function ucfirst(s) { s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
-    function lcfirst(s) { s = String(s); return s.charAt(0).toLowerCase() + s.slice(1); }
+    /* PHP folds the first *byte*, so a multi-byte lead is left alone */
+    function ucfirst(s) {
+        s = String(s);
+        var c = s.charAt(0);
+        return (/^[a-z]$/.test(c) ? c.toUpperCase() : c) + s.slice(1);
+    }
+    function lcfirst(s) {
+        s = String(s);
+        var c = s.charAt(0);
+        return (/^[A-Z]$/.test(c) ? c.toLowerCase() : c) + s.slice(1);
+    }
     function ucwords(s) {
         return String(s).replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); });
     }
@@ -226,12 +271,18 @@
         return r.substring(0, j);
     }
     function explode(delim, s, limit) {
-        var parts = String(s).split(String(delim));
-        if (limit !== undefined && limit !== null) {
-            if (limit > 0) return parts.slice(0, limit);
-            if (limit < 0) return parts.slice(0, parts.length + limit);
+        var str = String(s), d = String(delim);
+        if (d === '') return [str];
+        var parts = str.split(d);
+        if (limit === undefined || limit === null || limit === 0) return parts;
+        if (limit > 0) {
+            if (parts.length <= limit) return parts;
+            var head = parts.slice(0, limit - 1);
+            head.push(parts.slice(limit - 1).join(d));   /* PHP keeps the tail whole */
+            return head;
         }
-        return parts;
+        var n = parts.length + limit;
+        return n <= 0 ? [] : parts.slice(0, n);
     }
     function implode(glue, arr) {
         if (arr === undefined) { arr = glue; glue = ''; }
@@ -263,10 +314,27 @@
         return s;
     }
     function htmlentities(s) { return htmlspecialchars(s); }
-    function html_entity_decode(s) {
-        return String(s).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-            .replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&apos;/g, "'")
-            .replace(/&nbsp;/g, ' ');
+    var _ENTITIES = {
+        amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
+        copy: '\u00a9', reg: '\u00ae', trade: '\u2122', hellip: '\u2026',
+        mdash: '\u2014', ndash: '\u2013', laquo: '\u00ab', raquo: '\u00bb',
+        lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d',
+        bull: '\u2022', middot: '\u00b7', deg: '\u00b0', plusmn: '\u00b1',
+        frac12: '\u00bd', frac14: '\u00bc', frac34: '\u00be',
+        times: '\u00d7', divide: '\u00f7', euro: '\u20ac', pound: '\u00a3',
+        yen: '\u00a5', cent: '\u00a2', sect: '\u00a7', para: '\u00b6',
+        sup2: '\u00b2', sup3: '\u00b3', szlig: '\u00df', eacute: '\u00e9'
+    };
+    /* one pass, no re-decoding: "&amp;quot;" stays "&quot;" like PHP */
+    function html_entity_decode(s, flags) {
+        return String(s === null || s === undefined ? '' : s).replace(
+            /&(?:#([0-9]+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z][a-zA-Z0-9]*));/g,
+            function (all, dec, hex, name) {
+                if (dec) return String.fromCodePoint(parseInt(dec, 10));
+                if (hex) return String.fromCodePoint(parseInt(hex, 16));
+                var v = _ENTITIES[name];
+                return v === undefined ? all : v;
+            });
     }
     function strip_tags(s) { return String(s).replace(/<[^>]*>/g, ''); }
     function nl2br_ok() { return true; }
@@ -295,11 +363,34 @@
         for (var i = 0; i < b.length; i++) r += (b[i] < 16 ? '0' : '') + b[i].toString(16);
         return r;
     }
+    /* decode a UTF-8 byte array back into a string (invalid bytes -> U+FFFD) */
+    function _u8str(bytes) {
+        var r = '', i = 0, n = bytes.length;
+        while (i < n) {
+            var b0 = bytes[i], cp = 0xFFFD, k = 1;
+            if (b0 < 0x80) { cp = b0; }
+            else if ((b0 & 0xE0) === 0xC0 && i + 1 < n && (bytes[i + 1] & 0xC0) === 0x80) {
+                cp = ((b0 & 0x1F) << 6) | (bytes[i + 1] & 0x3F); k = 2;
+            } else if ((b0 & 0xF0) === 0xE0 && i + 2 < n &&
+                       (bytes[i + 1] & 0xC0) === 0x80 && (bytes[i + 2] & 0xC0) === 0x80) {
+                cp = ((b0 & 0x0F) << 12) | ((bytes[i + 1] & 0x3F) << 6) | (bytes[i + 2] & 0x3F); k = 3;
+            } else if ((b0 & 0xF8) === 0xF0 && i + 3 < n &&
+                       (bytes[i + 1] & 0xC0) === 0x80 && (bytes[i + 2] & 0xC0) === 0x80 &&
+                       (bytes[i + 3] & 0xC0) === 0x80) {
+                cp = ((b0 & 0x07) << 18) | ((bytes[i + 1] & 0x3F) << 12) |
+                     ((bytes[i + 2] & 0x3F) << 6) | (bytes[i + 3] & 0x3F); k = 4;
+            }
+            r += String.fromCodePoint(cp);
+            i += k;
+        }
+        return r;
+    }
     function hex2bin(s) {
         s = String(s);
-        var r = '';
-        for (var i = 0; i + 1 < s.length; i += 2) r += String.fromCharCode(parseInt(s.substr(i, 2), 16));
-        return r;
+        if (s.length % 2 !== 0 || /[^0-9a-fA-F]/.test(s)) return false;
+        var bytes = [];
+        for (var i = 0; i < s.length; i += 2) bytes.push(parseInt(s.substr(i, 2), 16));
+        return _u8str(bytes);
     }
     function sprintf(fmt) {
         var args = Array.prototype.slice.call(arguments, 1);
@@ -373,11 +464,17 @@
     /* ------------------------------------------------------------------ */
     /* arrays                                                             */
     /* ------------------------------------------------------------------ */
-    function count(v) {
+    function count(v, mode) {
         if (v === null || v === undefined) return 0;
-        if (Array.isArray(v)) return v.length;
-        if (typeof v === 'object') return Object.keys(v).length;
-        return 1;
+        if (typeof v !== 'object') return 1;
+        var keys = Object.keys(v), n = keys.length;
+        if (mode === 1) {              /* only nested arrays add to the total */
+            for (var i = 0; i < keys.length; i++) {
+                var item = v[keys[i]];
+                if (item !== null && typeof item === 'object') n += count(item, 1);
+            }
+        }
+        return n;
     }
     function array_keys(o) {
         if (Array.isArray(o)) return o.map(function (_, i) { return i; });
@@ -400,10 +497,41 @@
         });
         return out;
     }
+    /* PHP callables: a function, or a name ("strtoupper", "Cls::m") */
+    function _resolveCallable(cb) {
+        if (typeof cb === 'function') return cb;
+        var name = String(cb);
+        var at = name.indexOf('::');
+        if (at >= 0) {
+            var cls = String(cb).substring(0, at), meth = name.substring(at + 2);
+            var holder = G[cls] || userFuncs[cls];
+            var m = holder ? holder[meth] : undefined;
+            if (typeof m === 'function') return function () { return m.apply(holder, arguments); };
+        } else if (typeof userFuncs[name] === 'function') {
+            return userFuncs[name];
+        } else if (typeof G[name] === 'function') {
+            return G[name];
+        }
+        return function () { return null; };
+    }
+    function _valueAt(a, i) {
+        if (a === null || a === undefined) return undefined;
+        return Array.isArray(a) ? a[i] : a[String(i)];
+    }
     function array_map(cb, arr) {
-        if (Array.isArray(arr)) return arr.map(function (v, i) { return cb(v, i); });
+        var fn = _resolveCallable(cb);
+        var lists = Array.prototype.slice.call(arguments, 1);
+        if (lists.length > 1) {
+            var n = 0, out = [];
+            lists.forEach(function (a) { n = Math.max(n, count(a)); });
+            for (var i = 0; i < n; i++) {
+                out.push(fn.apply(null, lists.map(function (a) { return _valueAt(a, i); })));
+            }
+            return out;
+        }
+        if (Array.isArray(arr)) return arr.map(function (v, i) { return fn(v, i); });
         var o = {};
-        Object.keys(arr || {}).forEach(function (k) { o[k] = cb(arr[k], k); });
+        Object.keys(arr || {}).forEach(function (k) { o[k] = fn(arr[k], k); });
         return o;
     }
     function array_filter(arr, cb, mode) {
@@ -421,11 +549,13 @@
         return o;
     }
     function array_reduce(arr, cb, initial) {
-        var acc = initial;
-        var started = arguments.length > 2;
-        (arr || []).forEach(function (v, i) {
+        var fn = _resolveCallable(cb);
+        var vals = Array.isArray(arr) ? arr
+            : Object.keys(arr || {}).map(function (k) { return arr[k]; });
+        var acc = initial, started = arguments.length > 2;
+        vals.forEach(function (v, i) {
             if (!started) { acc = v; started = true; return; }
-            acc = cb(acc, v, i);
+            acc = fn(acc, v, i);
         });
         return acc;
     }
@@ -484,8 +614,14 @@
         return o;
     }
     function array_fill(start, num, value) {
+        var i;
+        if (start === 0) {
+            var list = [];
+            for (i = 0; i < num; i++) list.push(value);
+            return list;
+        }
         var o = {};
-        for (var i = 0; i < num; i++) o[start + i] = value;
+        for (i = 0; i < num; i++) o[String(start + i)] = value;
         return o;
     }
     function array_fill_keys(keys, value) {
@@ -505,10 +641,14 @@
         return r;
     }
     function array_key_exists(key, obj) { return obj !== null && obj !== undefined && key in obj; }
-    function array_reverse(arr) {
-        if (Array.isArray(arr)) return arr.slice().reverse();
-        var keys = Object.keys(arr || {}).reverse(), o = {};
-        keys.forEach(function (k) { o[k] = arr[k]; });
+    function array_reverse(arr, preserve) {
+        if (Array.isArray(arr) && !preserve) return arr.slice().reverse();
+        var o = {};
+        if (Array.isArray(arr)) {
+            for (var i = arr.length - 1; i >= 0; i--) o[String(i)] = arr[i];
+            return o;
+        }
+        Object.keys(arr || {}).reverse().forEach(function (k) { o[k] = arr[k]; });
         return o;
     }
     function array_chunk(arr, size) {
@@ -540,10 +680,60 @@
     /* ------------------------------------------------------------------ */
     /* json / regex / url                                                 */
     /* ------------------------------------------------------------------ */
+    /* PHP's defaults differ from JSON.stringify: "/" and every non-ASCII code
+       unit are escaped unless the matching JSON_UNESCAPED_* flag is given, and
+       the *_HEX flags escape < > & ' " inside strings. */
+    function _json_string(s, flags) {
+        var out = '';
+        for (var i = 0; i < s.length; i++) {
+            var ch = s.charAt(i), c = s.charCodeAt(i);
+            if (ch === '"') { out += '\\"'; continue; }
+            if (ch === '\\') { out += '\\\\'; continue; }
+            if (ch === '\n') { out += '\\n'; continue; }
+            if (ch === '\r') { out += '\\r'; continue; }
+            if (ch === '\t') { out += '\\t'; continue; }
+            if (ch === '\f') { out += '\\f'; continue; }
+            if (ch === '\b') { out += '\\b'; continue; }
+            if (ch === '/') { out += (flags & 64) ? '/' : '\\/'; continue; }
+            if (ch === '<' && (flags & 1)) { out += '\\u003C'; continue; }
+            if (ch === '>' && (flags & 1)) { out += '\\u003E'; continue; }
+            if (ch === '&' && (flags & 2)) { out += '\\u0026'; continue; }
+            if (ch === "'" && (flags & 4)) { out += '\\u0027'; continue; }
+            if (c < 0x20) { out += '\\u' + ('000' + c.toString(16)).slice(-4); continue; }
+            if (c < 0x80) { out += ch; continue; }
+            if (flags & 256) { out += ch; continue; }
+            out += '\\u' + ('000' + c.toString(16)).slice(-4);
+        }
+        return '"' + out + '"';
+    }
+    function _json_emit(v, flags, depth) {
+        var pretty = (flags & 128) !== 0;
+        var pad = pretty ? str_repeat('    ', depth + 1) : '';
+        var tail = pretty ? '\n' + str_repeat('    ', depth) : '';
+        if (v === null || v === undefined) return 'null';
+        if (typeof v === 'boolean') return v ? 'true' : 'false';
+        if (typeof v === 'number') return isFinite(v) ? String(v) : '0';
+        if (typeof v === 'string') return _json_string(v, flags);
+        if (typeof v !== 'object') return 'null';
+        var isList = Array.isArray(v) && !(flags & 16);
+        var keys = isList ? null : Object.keys(v);
+        if (isList) {
+            if (!v.length) return '[]';
+            var items = v.map(function (x) { return _json_emit(x, flags, depth + 1); });
+            return pretty ? '[\n' + pad + items.join(',\n' + pad) + tail + ']'
+                          : '[' + items.join(',') + ']';
+        }
+        if (!keys.length) return '{}';
+        var rows = keys.map(function (k) {
+            return _json_string(String(k), flags) + (pretty ? ': ' : ':') +
+                   _json_emit(v[k], flags, depth + 1);
+        });
+        return pretty ? '{\n' + pad + rows.join(',\n' + pad) + tail + '}'
+                      : '{' + rows.join(',') + '}';
+    }
     function json_encode(v, flags) {
-        var space = 0;
-        if (typeof flags === 'number' && (flags & 128)) space = 4;
-        try { return JSON.stringify(v, null, space); } catch (e) { return null; }
+        if (typeof flags !== 'number') flags = 0;
+        try { return _json_emit(v, flags, 0); } catch (e) { return null; }
     }
     function json_decode(s, assoc) {
         try { return JSON.parse(s); } catch (e) { return null; }
@@ -590,22 +780,59 @@
         }
         return count;
     }
-    function preg_replace(pattern, replacement, subject) {
+    function _expandRep(rep, m) {
+        return String(rep).replace(/\$(\d+)|\\(\d+)/g, function (all, a, b) {
+            var i = a !== undefined ? Number(a) : Number(b);
+            return m[i] === undefined ? '' : m[i];
+        });
+    }
+    function preg_replace(pattern, replacement, subject, limit) {
         var re = phpPatternToRegExp(pattern, 'g');
         var rep = String(replacement);
-        if (Array.isArray(subject))
-            return subject.map(function (s) { return String(s).replace(re, rep); });
-        return String(subject).replace(re, rep);
-    }
-    function preg_split(pattern, subject, limit) {
-        var re = phpPatternToRegExp(pattern, 'g');
-        var r = String(subject).split(re);
-        if (limit && r.length > limit) {
-            var head = r.slice(0, limit - 1);
-            head.push(r.slice(limit - 1).join(''));
-            return head;
+        var max = (limit === undefined || limit === null) ? -1 : Number(limit);
+        function one(s) {
+            s = String(s);
+            if (max < 0) return s.replace(re, rep);
+            var out = '', last = 0, n = 0, m;
+            re.lastIndex = 0;
+            while ((m = re.exec(s)) !== null) {
+                if (n >= max) break;
+                out += s.substring(last, m.index) + _expandRep(rep, m);
+                last = m.index + m[0].length;
+                n++;
+                if (m[0].length === 0) re.lastIndex++;
+            }
+            return out + s.substring(last);
         }
-        return r;
+        if (Array.isArray(subject)) return subject.map(one);
+        if (typeof subject === 'object' && subject !== null) {
+            var o = {};
+            Object.keys(subject).forEach(function (k) { o[k] = one(subject[k]); });
+            return o;
+        }
+        return one(subject);
+    }
+    function preg_split(pattern, subject, limit, flags) {
+        var re = phpPatternToRegExp(pattern, 'g');
+        var s = String(subject);
+        if (limit === undefined || limit === null) limit = -1;
+        if (flags === undefined || flags === null) flags = 0;
+        var out = [], last = 0, n = 0, m;
+        re.lastIndex = 0;
+        while ((m = re.exec(s)) !== null) {
+            if (limit > 0 && n >= limit - 1) break;
+            out.push(s.substring(last, m.index));
+            if (flags & 2) {
+                for (var g = 1; g < m.length; g++) out.push(m[g] === undefined ? '' : m[g]);
+            }
+            last = m.index + m[0].length;
+            n++;
+            if (m[0].length === 0) re.lastIndex++;
+            if (re.lastIndex > s.length) break;
+        }
+        out.push(s.substring(last));
+        if (flags & 1) out = out.filter(function (x) { return x !== ''; });
+        return out;
     }
     function preg_quote(s, delim) {
         var r = String(s).replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
@@ -643,7 +870,14 @@
         var r = {};
         if (m[1]) r.scheme = m[1];
         if (m[2]) {
-            var hp = m[2].split(':');
+            var auth = m[2], at = auth.lastIndexOf('@');
+            if (at >= 0) {
+                var ui = auth.substring(0, at), colon = ui.indexOf(':');
+                if (colon >= 0) { r.user = ui.substring(0, colon); r.pass = ui.substring(colon + 1); }
+                else r.user = ui;
+                auth = auth.substring(at + 1);
+            }
+            var hp = auth.split(':');
             r.host = hp[0];
             if (hp[1]) r.port = Number(hp[1]);
         }
@@ -1092,13 +1326,21 @@
     function sha1_(s) { return J.sha1(String(s)); }
     function crc32_(s) { return J.crc32(String(s)); }
     function base64_encode(s) { return J.base64Encode(String(s)); }
-    function base64_decode(s) { return J.base64Decode(String(s)); }
+    function base64_decode(s, strict) {
+        s = String(s);
+        if (strict) {
+            var t = s.replace(/\s+/g, '');
+            if (!/^[A-Za-z0-9+\/]*={0,2}$/.test(t) || t.length % 4 === 1) return false;
+        }
+        return J.base64Decode(s);
+    }
     function hash(algo, data) {
         algo = String(algo).toLowerCase().replace(/-/g, '');
         if (algo === 'md5') return J.md5(String(data));
         if (algo === 'sha1') return J.sha1(String(data));
         if (algo === 'sha256') return J.sha256(String(data));
-        return false;                      /* sha512 & co. are not built in */
+        if (algo === 'sha512') return J.sha512(String(data));
+        return false;                      /* sha384/sha224 are not built in */
     }
     function hash_hmac(algo, data, key) {
         algo = String(algo).toLowerCase().replace(/-/g, '');
@@ -1147,7 +1389,10 @@
             J.log(level === 256 ? 1 : 2, String(msg));
         return true;
     }
-    function function_exists(name) { return typeof G[name] === 'function'; }
+    function function_exists(name) {
+        var n = String(name);
+        return typeof userFuncs[n] === 'function' || typeof G[n] === 'function';
+    }
     function extension_loaded(name) {
         return Array.isArray(G.__jhp_extensions) && G.__jhp_extensions.indexOf(String(name)) >= 0;
     }
@@ -1280,6 +1525,7 @@
                 J.rename(tmp, f);
             } catch (e) { }
         }
+        userFuncs = {};
         J.flush();
     }
 
@@ -1702,6 +1948,7 @@
         interface_exists: interface_exists, jhp_declare_interface: jhp_declare_interface,
         metaphone: metaphone,
         __jhp_args: __jhp_args, __jhp_nargs: __jhp_nargs, __jhp_arg: __jhp_arg,
+        __jhp_publish: __jhp_publish,
         func_get_args: func_get_args, func_num_args: func_num_args, func_get_arg: func_get_arg,
         __jhp_compact: __jhp_compact,
         zlib_encode: zlib_encode, zlib_decode: zlib_decode, gzinflate: gzinflate, gzdeflate: gzdeflate,
@@ -1777,6 +2024,11 @@
         FILTER_SANITIZE_STRING: 513, FILTER_SANITIZE_SPECIAL_CHARS: 515,
         FILTER_SANITIZE_EMAIL: 517, FILTER_SANITIZE_URL: 518,
         FILTER_SANITIZE_NUMBER_INT: 519, FILTER_SANITIZE_NUMBER_FLOAT: 520,
+        FILTER_SANITIZE_FULL_SPECIAL_CHARS: 522,
+        MB_CASE_UPPER: 0, MB_CASE_LOWER: 1, MB_CASE_TITLE: 2, MB_CASE_FOLD: 3,
+        CAL_GREGORIAN: 0, CAL_JULIAN: 1, CAL_JEWISH: 2, CAL_FRENCH: 3,
+        PHP_ROUND_HALF_UP: 1, PHP_ROUND_HALF_DOWN: 2,
+        PHP_ROUND_HALF_EVEN: 3, PHP_ROUND_HALF_ODD: 4,
         FILTER_NULL_ON_FAILURE: 134217728,
         FILTER_FLAG_ALLOW_FRACTION: 4096, FILTER_FLAG_ALLOW_THOUSAND: 8192,
         FILTER_FLAG_ALLOW_SCIENTIFIC: 16384,
@@ -1826,7 +2078,7 @@
         var pad = str_repeat('    ', depth);
         if (v === null || v === undefined) return pad;
         if (typeof v !== 'object') return pad + String(v);
-        var s = pad + '(\n';
+        var s = 'Array\n' + pad + '(\n';
         Object.keys(v).forEach(function (k) {
             var item = v[k];
             if (item !== null && typeof item === 'object') s += pad + '    [' + k + '] => ' + printValue(item, depth + 1) + '\n';
@@ -1863,9 +2115,20 @@
 
 
     /* ---- maths: PHP exposes these as plain functions, JS only on Math ---- */
-    function round(v, precision) {
+    /* mode: 1 HALF_UP (default), 2 HALF_DOWN, 3 HALF_EVEN, 4 HALF_ODD */
+    function round(v, precision, mode) {
         var m = Math.pow(10, precision || 0);
-        return Math.round(Number(v) * m) / m;
+        var x = Number(v) * m;
+        if (!isFinite(x)) return Number(v);
+        var sign = x < 0 ? -1 : 1, a = Math.abs(x);
+        var whole = Math.floor(a), frac = a - whole, r;
+        if (frac > 0.5) r = whole + 1;
+        else if (frac < 0.5) r = whole;
+        else if (mode === 2) r = whole;                       /* HALF_DOWN */
+        else if (mode === 3) r = (whole % 2 === 0) ? whole : whole + 1;   /* HALF_EVEN */
+        else if (mode === 4) r = (whole % 2 === 1) ? whole : whole + 1;   /* HALF_ODD */
+        else r = whole + 1;                                   /* HALF_UP */
+        return sign * r / m;
     }
     function floor(v) { return Math.floor(Number(v)); }
     function ceil(v) { return Math.ceil(Number(v)); }
@@ -2399,6 +2662,16 @@
     }
 
     /* ---- function handling ------------------------------------------ */
+    /* A compiled template runs inside an IIFE, so its top-level `function f(){}`
+       declarations are not properties of the global object.  The compiler
+       publishes them here right after the definition, which is what every
+       name-based callback in PHP needs (call_user_func, array_map('f'),
+       function_exists, is_callable). */
+    var userFuncs = {};
+    function __jhp_publish(obj) {
+        Object.keys(obj).forEach(function (k) { userFuncs[k] = obj[k]; });
+        return null;
+    }
     function call_user_func(cb) {
         var args = Array.prototype.slice.call(arguments, 1);
         if (typeof cb === 'string') {
@@ -2410,7 +2683,7 @@
                 if (c.prototype && typeof c.prototype[m] === 'function') return new c()[m].apply(null, args);
                 return null;
             }
-            var f = G[cb];
+            var f = (typeof userFuncs[cb] === 'function') ? userFuncs[cb] : G[cb];
             return typeof f === 'function' ? f.apply(null, args) : null;
         }
         return cb.apply(null, args);
@@ -2443,7 +2716,7 @@
     }
 
     /* ---- hashing ---------------------------------------------------- */
-    function hash_algos() { return ['md5', 'sha1', 'sha256']; }
+    function hash_algos() { return ['md5', 'sha1', 'sha256', 'sha512']; }
     function hash_file(algo, path) {
         var data = file_get_contents(path);
         if (data === false) return false;
@@ -3072,6 +3345,7 @@
     function _filterSanitize(value, f) {
         var s = String(value === null || value === undefined ? '' : value);
         switch (f) {
+        case 522:                             /* FULL_SPECIAL_CHARS */
         case 515:                             /* SPECIAL_CHARS */
             return s.replace(/[&<>"']/g, function (c) {
                 return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -3181,9 +3455,13 @@
     function json_last_error() { return 0; }
     function json_last_error_msg() { return 'No error'; }
     function preg_grep(pattern, input) {
+        var re = phpPatternToRegExp(pattern, '');
+        if (Array.isArray(input)) {
+            return input.filter(function (v) { re.lastIndex = 0; return re.test(String(v)); });
+        }
         var r = {};
-        var re = pattern instanceof RegExp ? pattern : new RegExp(pattern);
         Object.keys(input).forEach(function (k) {
+            re.lastIndex = 0;
             if (re.test(String(input[k]))) r[k] = input[k];
         });
         return r;
@@ -3357,7 +3635,11 @@
         var n = String(name);
         return Object.prototype.hasOwnProperty.call(userConst, n) || (n in G);
     }
-    function constant(name) { return userConst[String(name)]; }
+    function constant(name) {
+        var n = String(name);
+        if (Object.prototype.hasOwnProperty.call(userConst, n)) return userConst[n];
+        return (n in G) ? G[n] : null;
+    }
 
     /* hooks used by the C side */
     G.__jhp_boot = boot;

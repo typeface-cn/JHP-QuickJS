@@ -475,6 +475,20 @@ static int match_include(const char *p, const char *end, char **path_out,
     *path_out = jhp_strndup(start, n);
     if (!*path_out)
         return 0;
+    /* the literal went through convert_php_strings(), so what is left here is
+       JS-escaped: "\\\\" means one backslash and "\\\"" one quote */
+    {
+        char *w = *path_out, *r = *path_out;
+        while (*r) {
+            if (r[0] == '\\' && (r[1] == '\\' || r[1] == '"' || r[1] == '\'')) {
+                *w++ = r[1];
+                r += 2;
+                continue;
+            }
+            *w++ = *r++;
+        }
+        *w = '\0';
+    }
     q++;
     while (q < end && (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r'))
         q++;
@@ -616,8 +630,346 @@ static int rewrite_magic(cstate *cs, const char *code, size_t chunk, size_t *pi,
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* PHP string escapes -> JS string escapes                             */
+/* ------------------------------------------------------------------ */
+/* PHP keeps the backslash of an unrecognized escape ("\s" is two bytes) while
+   JS drops it ("\s" is one byte).  Regexes ("/\\d+/") and Windows paths
+   ("C:\\dir\\x.jhp") depend on the PHP reading, and PHP's own escapes differ
+   in a few more places ("\e" is ESC, "\'./'.'x" keeps the slash, "\u1234" is
+   literal), so every '' / "" literal is rewritten once, up front, and the rest
+   of the pipeline only ever sees JS-ready text.  Template literals and the
+   bodies of comments are copied untouched. */
+
+static int esc_is_hex(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static int esc_hexval(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    return c - 'A' + 10;
+}
+
+/* one raw-byte escape ("\xHH" / "\NNN") -> byte; returns bytes consumed or 0 */
+static size_t esc_byte_at(const char *p, const char *end, unsigned char *out)
+{
+    if (p + 1 >= end || p[0] != '\\')
+        return 0;
+    if (p[1] == 'x') {
+        int v = 0, k = 0;
+        while (k < 2 && p + 2 + k < end && esc_is_hex(p[2 + k])) {
+            v = v * 16 + esc_hexval(p[2 + k]);
+            k++;
+        }
+        if (!k)
+            return 0;
+        *out = (unsigned char)v;
+        return (size_t)(2 + k);
+    }
+    if (p[1] >= '0' && p[1] <= '7') {
+        int v = 0, k = 0;
+        while (k < 3 && p + 1 + k < end && p[1 + k] >= '0' && p[1 + k] <= '7') {
+            v = v * 8 + (p[1 + k] - '0');
+            k++;
+        }
+        *out = (unsigned char)(v & 0xFF);
+        return (size_t)(1 + k);
+    }
+    return 0;
+}
+
+/* emit one code point as JS literal text (control bytes must stay escaped) */
+static void esc_emit_cp(jhp_buf *b, unsigned cp)
+{
+    if (cp == '\n') { jhp_buf_appends(b, "\\n"); return; }
+    if (cp == '\r') { jhp_buf_appends(b, "\\r"); return; }
+    if (cp == '\t') { jhp_buf_appends(b, "\\t"); return; }
+    if (cp == '\\') { jhp_buf_appends(b, "\\\\"); return; }
+    if (cp == '"')  { jhp_buf_appends(b, "\\\""); return; }
+    if (cp == '\'') { jhp_buf_appends(b, "\\'"); return; }
+    if (cp < 0x20 || cp == 0x7f) { jhp_buf_printf(b, "\\x%02x", cp); return; }
+    if (cp < 0x80) { jhp_buf_appendc(b, (char)cp); return; }
+    if (cp < 0x10000) { jhp_buf_printf(b, "\\u%04x", cp); return; }
+    cp -= 0x10000;
+    jhp_buf_printf(b, "\\u%04x\\u%04x", 0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+}
+
+/* PHP's "\xc3\xa9" is two bytes that happen to spell "é"; JS would read them
+   as two separate code points (and re-encode each to two UTF-8 bytes), which
+   breaks strlen()/substr() on anything written that way.  Decode the whole run
+   of byte escapes as UTF-8 and emit the characters, so the byte count matches
+   PHP exactly.  A byte run that is not valid UTF-8 cannot be represented in a
+   JS string; it becomes U+FFFD (documented limitation). */
+static void esc_emit_bytes(jhp_buf *b, const unsigned char *s, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        unsigned b0 = s[i], cp;
+        if (b0 < 0x80) {
+            cp = b0;
+            i++;
+        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < n && (s[i + 1] & 0xC0) == 0x80) {
+            cp = ((b0 & 0x1Fu) << 6) | (s[i + 1] & 0x3Fu);
+            i += 2;
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < n && (s[i + 1] & 0xC0) == 0x80 &&
+                   (s[i + 2] & 0xC0) == 0x80) {
+            cp = ((b0 & 0x0Fu) << 12) | ((s[i + 1] & 0x3Fu) << 6) | (s[i + 2] & 0x3Fu);
+            i += 3;
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < n && (s[i + 1] & 0xC0) == 0x80 &&
+                   (s[i + 2] & 0xC0) == 0x80 && (s[i + 3] & 0xC0) == 0x80) {
+            cp = ((b0 & 0x07u) << 18) | ((s[i + 1] & 0x3Fu) << 12) |
+                 ((s[i + 2] & 0x3Fu) << 6) | (s[i + 3] & 0x3Fu);
+            i += 4;
+        } else {
+            cp = 0xFFFD;
+            i++;
+        }
+        esc_emit_cp(b, cp);
+    }
+}
+
+/* rewrite one literal, quote included; p points at the opening quote and
+   *pend is set past the closing one */
+static void esc_literal(jhp_buf *b, const char *p, const char *end, const char **pend)
+{
+    char q = *p++;
+    int dq = (q == '"');
+
+    jhp_buf_appendc(b, q);
+    while (p < end && *p != q) {
+        char c = *p;
+        char nx;
+        if (c != '\\') {
+            jhp_buf_appendc(b, c);
+            p++;
+            continue;
+        }
+        if (p + 1 >= end) {          /* dangling backslash: keep it literal */
+            jhp_buf_appendc(b, '\\');
+            jhp_buf_appendc(b, '\\');
+            p++;
+            continue;
+        }
+        nx = p[1];
+        if (!dq) {
+            /* single quotes: only \\ and \' are escapes in PHP */
+            if (nx == '\\' || nx == '\'') {
+                jhp_buf_appendc(b, '\\');
+                jhp_buf_appendc(b, nx);
+            } else {
+                jhp_buf_appendc(b, '\\');
+                jhp_buf_appendc(b, '\\');
+                jhp_buf_appendc(b, nx);
+            }
+            p += 2;
+            continue;
+        }
+        switch (nx) {
+        case '\\': case '"': case '$':
+        case 'n': case 'r': case 't': case 'v': case 'f':
+            /* same meaning on both sides */
+            jhp_buf_appendc(b, '\\');
+            jhp_buf_appendc(b, nx);
+            p += 2;
+            continue;
+        case 'e':                    /* PHP ESC, JS would produce "e" */
+            jhp_buf_appends(b, "\\u001b");
+            p += 2;
+            continue;
+        case 'x':
+        default:
+            if (nx == 'x' || (nx >= '0' && nx <= '7')) {
+                unsigned char run[64];
+                size_t rn = 0, used;
+                unsigned char byte;
+                int any = 0;
+                while ((used = esc_byte_at(p, end, &byte)) != 0) {
+                    any = 1;
+                    if (rn == sizeof run) {
+                        esc_emit_bytes(b, run, rn);
+                        rn = 0;
+                    }
+                    run[rn++] = byte;
+                    p += used;
+                }
+                if (rn)
+                    esc_emit_bytes(b, run, rn);
+                if (!any) {                   /* "\x" without any hex digit */
+                    jhp_buf_appends(b, "\\\\x");
+                    p += 2;
+                }
+                continue;
+            }
+            if (nx == 'u') {
+                if (p + 2 < end && p[2] == '{') {
+                    const char *close = memchr(p + 3, '}', (size_t)(end - (p + 3)));
+                    if (close) {
+                        jhp_buf_append(b, p, (size_t)(close - p) + 1);
+                        p = close + 1;
+                        continue;
+                    }
+                }
+                jhp_buf_appends(b, "\\\\u");   /* PHP has no \uHHHH escape */
+                p += 2;
+                continue;
+            }
+            /* unknown escape: PHP keeps the backslash, so escape it for JS */
+            jhp_buf_appendc(b, '\\');
+            jhp_buf_appendc(b, '\\');
+            jhp_buf_appendc(b, nx);
+            p += 2;
+            continue;
+        }
+    }
+    if (p < end) {                   /* closing quote */
+        jhp_buf_appendc(b, q);
+        p++;
+    } else {
+        jhp_buf_appendc(b, q);       /* unterminated: let the JS parser complain */
+    }
+    *pend = p;
+}
+
+/* A JS regex literal can contain quotes, braces and slashes, so both the
+   string rewriter and the top-level declaration scan have to step over it.
+   "/" only starts a regex where an expression may begin - the usual
+   highlighter heuristic. */
+static int regex_starts_here(char prev)
+{
+    switch (prev) {
+    case 0: case '(': case ',': case '=': case ':': case '[': case '!': case '&':
+    case '|': case '?': case '{': case '}': case ';': case '+': case '-': case '*':
+    case '%': case '~': case '^': case '<': case '>':
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* index past the regex literal that starts at i, or 0 when it is not one */
+static size_t skip_regex(const char *s, size_t i, size_t len)
+{
+    size_t j = i + 1;
+    int in_class = 0;
+
+    while (j < len) {
+        char c = s[j];
+        if (c == '\\') {
+            j += 2;
+            continue;
+        }
+        if (c == '\n')
+            return 0;                 /* a regex cannot span lines: it was "/" */
+        if (c == '[') { in_class = 1; j++; continue; }
+        if (c == ']') { in_class = 0; j++; continue; }
+        if (c == '/' && !in_class) { j++; break; }
+        j++;
+    }
+    while (j < len && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')))
+        j++;
+    return j;
+}
+
+/* returns a malloc'ed copy of code[0..len) with every non-template literal
+   rewritten; NULL only when out of memory */
+static char *convert_php_strings(const char *code, size_t len, size_t *outlen)
+{
+    jhp_buf b;
+    size_t i = 0;
+    char prev = 0;
+
+    jhp_buf_init(&b);
+    while (i < len) {
+        char c = code[i];
+
+        if (c == '"' || c == '\'') {
+            const char *pend = code + len;
+            esc_literal(&b, code + i, code + len, &pend);
+            i = (size_t)(pend - code);
+            continue;
+        }
+        if (c == '`') {              /* template literal: hands off */
+            size_t j = i + 1;
+            while (j < len) {
+                if (code[j] == '\\') {
+                    j += 2;
+                    continue;
+                }
+                if (code[j] == '`') {
+                    j++;
+                    break;
+                }
+                j++;
+            }
+            jhp_buf_append(&b, code + i, j - i);
+            i = j;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && code[i + 1] == '/') {
+            size_t j = i;
+            while (j < len && code[j] != '\n')
+                j++;
+            jhp_buf_append(&b, code + i, j - i);
+            i = j;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && code[i + 1] == '*') {
+            size_t j = i + 2;
+            while (j + 1 < len && !(code[j] == '*' && code[j + 1] == '/'))
+                j++;
+            j = (j + 1 < len) ? j + 2 : len;
+            jhp_buf_append(&b, code + i, j - i);
+            i = j;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && code[i + 1] != '/' && code[i + 1] != '*' &&
+            regex_starts_here(prev)) {
+            size_t j = skip_regex(code, i, len);
+            if (j > i) {
+                jhp_buf_append(&b, code + i, j - i);
+                i = j;
+                prev = ')';             /* a regex literal is a value */
+                continue;
+            }
+        }
+        jhp_buf_appendc(&b, c);
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
+            prev = c;
+        i++;
+    }
+    if (b.failed) {
+        jhp_buf_free(&b);
+        return NULL;
+    }
+    return jhp_buf_steal(&b, outlen);
+}
+
+static int compile_code_raw(cstate *cs, const char *code, size_t len, const char *from,
+                            size_t line0);
+
 static int compile_code(cstate *cs, const char *code, size_t len, const char *from,
-                        size_t line0);
+                        size_t line0)
+{
+    char *conv;
+    size_t convlen = 0;
+    int rc;
+
+    if (!memchr(code, '"', len) && !memchr(code, '\'', len))
+        return compile_code_raw(cs, code, len, from, line0);
+
+    conv = convert_php_strings(code, len, &convlen);
+    if (!conv)
+        return set_err(cs, "out of memory while rewriting string literals");
+    rc = compile_code_raw(cs, conv, convlen, from, line0);
+    free(conv);
+    return rc;
+}
+
 static int rewrite_func_args(cstate *cs, const char *code, size_t chunk, size_t *pi,
                              size_t len);
 static int rewrite_compact(cstate *cs, const char *code, size_t chunk, size_t *pi,
@@ -1104,12 +1456,106 @@ static char *resolve_include(jhp_request *r, const char *from, const char *inc)
 }
 
 /* ------------------------------------------------------------------ */
+/* The program is wrapped in "(function(){ ... })()" so a template-level
+   `return` works like PHP's.  The downside is that its `function f(){}`
+   declarations stay local, which breaks PHP's name-based callbacks
+   (call_user_func('f'), array_map('f', ...), function_exists('f')).  Find the
+   declarations that sit at the wrapper's top level and hand their names to the
+   runtime, which keeps them in a per-request registry. */
+static void collect_top_functions(const char *js, size_t len, jhp_buf *names)
+{
+    size_t i = 12;                       /* past "(function(){" */
+    int depth = 0;
+    char prev = 0;
+
+    while (i < len) {
+        char c = js[i];
+        if (c == '"' || c == '\'' || c == '`') {
+            char q = c;
+            i++;
+            while (i < len) {
+                if (js[i] == '\\') {
+                    i += 2;
+                    continue;
+                }
+                if (js[i] == q) {
+                    i++;
+                    break;
+                }
+                i++;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < len && js[i + 1] == '/') {
+            while (i < len && js[i] != '\n')
+                i++;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && js[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < len && !(js[i] == '*' && js[i + 1] == '/'))
+                i++;
+            i += 2;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && js[i + 1] != '/' && js[i + 1] != '*' &&
+            regex_starts_here(prev)) {
+            size_t j = skip_regex(js, i, len);
+            if (j > i) {
+                i = j;
+                prev = ')';
+                continue;
+            }
+        }
+        if (c == '{') {
+            depth++;
+            i++;
+            prev = c;
+            continue;
+        }
+        if (c == '}') {
+            if (depth > 0)
+                depth--;
+            i++;
+            prev = c;
+            continue;
+        }
+        if (depth == 0 && c == 'f' && i + 9 <= len && !strncmp(js + i, "function", 8) &&
+            (i == 0 || (!is_ident(js[i - 1]) && js[i - 1] != '.')) &&
+            (js[i + 8] == ' ' || js[i + 8] == '\t' || js[i + 8] == '\n')) {
+            size_t j = i + 8, nst, nen;
+            while (j < len && (js[j] == ' ' || js[j] == '\t'))
+                j++;
+            nst = j;
+            while (j < len && is_ident(js[j]) && !(js[j] >= '0' && js[j] <= '9'))
+                j++;
+            nen = j;
+            while (j < len && (js[j] == ' ' || js[j] == '\t'))
+                j++;
+            if (nen > nst && j < len && js[j] == '(') {
+                if (names->len)
+                    jhp_buf_appends(names, ",");
+                jhp_buf_appends(names, "\"");
+                jhp_buf_append(names, js + nst, nen - nst);
+                jhp_buf_appends(names, "\":");
+                jhp_buf_append(names, js + nst, nen - nst);
+            }
+            i = j;
+            prev = 'n';
+            continue;
+        }
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
+            prev = c;
+        i++;
+    }
+}
+
 /* compile one file                                                    */
 /* ------------------------------------------------------------------ */
 static int compile_file(cstate *cs, const char *path, int is_root);
 
-static int compile_code(cstate *cs, const char *code, size_t len, const char *from,
-                        size_t line0)
+static int compile_code_raw(cstate *cs, const char *code, size_t len, const char *from,
+                            size_t line0)
 {
     size_t i = 0, chunk = 0;
     const char *end = code + len;
@@ -1366,7 +1812,26 @@ static int compile_file(cstate *cs, const char *path, int is_root)
     }
 
     if (is_root) {
+        jhp_buf names;
+        jhp_buf_init(&names);
+        collect_top_functions(cs->out->data ? cs->out->data : "", cs->out->len, &names);
         emit_s(cs, "\n})();\n");
+        if (names.len) {
+            /* publish right after "(function(){" - JS hoists the declarations,
+               so they resolve there, and a template can test
+               function_exists('f') before the definition like PHP does.  No
+               newline is added, so source line numbers stay intact. */
+            jhp_buf fin;
+            jhp_buf_init(&fin);
+            jhp_buf_append(&fin, cs->out->data, 12);
+            jhp_buf_appends(&fin, "__jhp_publish({");
+            jhp_buf_append(&fin, names.data, names.len);
+            jhp_buf_appends(&fin, "});");
+            jhp_buf_append(&fin, cs->out->data + 12, cs->out->len - 12);
+            jhp_buf_free(cs->out);
+            *cs->out = fin;
+        }
+        jhp_buf_free(&names);
         jhp_compile_cache_put(path, mtime, cs->out->data ? cs->out->data : "", cs->out->len,
                               cs->included, cs->nincluded);
     }

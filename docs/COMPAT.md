@@ -52,8 +52,11 @@
 
 **差异**：只支持 UTF-8 字节语义的 `strlen`；多字节计数请用 `mb_strlen`（`jhp_mbstring.dll`）。
 
-**转义差异（重要）**：字符串是 JavaScript 的，`"\s"` 会变成 `s`，所以正则要写 `"/\\s+/"`
-或 `new RegExp("\\s+")`；PHP 里 `"\s"` 保持原样的写法在 JHP 中不成立。
+**转义**：字符串字面量按 **PHP 规则**解释（0.9.17 起），`"/\s+/"` 就是 PHP 里的那个正则，
+不需要写成 `"/\\s+/"`。编译器会把每个 `'…'`/`"…"` 重写成等价的 JS：
+未知转义保留反斜杠（`"\s"` 两个字节）、`\e` 是 ESC、`\xHH` 与八进制转义按**字节**处理
+（`"\xc3\xa9"` 合成一个 `é`，`strlen` 与 PHP 一致）、`\uHHHH` 保持字面量
+（PHP 只认 `\u{...}`）。反引号模板串不参与改写。
 
 ## 数组
 
@@ -183,9 +186,11 @@ UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
   QuickJS 替换成 U+FFFD——运行时没有"非法字节串"这种值。
 - **`mb_convert_encoding()` 是码点级转换。** 目标字符集表示不了的字符变成 `?`，
   结果仍是 UTF-8 文本；不存在把 Latin-1 原始字节交回脚本的路径。
-- **模板里的 `class` / `function` 声明不挂到全局。** 模板体是 `(function(){ ... })()`，
-  要按名字查（`class_exists('X')`、`is_a($o, 'X')`、`call_user_func('X::m')`）得先
-  `globalThis.X = X;`；内建类型和 `globalThis` 上的名字不受影响。
+- **模板里的 `function` 声明可以被名字查到（0.9.17 起）。** 模板体仍是 `(function(){ ... })()`，
+  但编译器会在程序开头发布一份声明清单，`function_exists('f')`、`is_callable('f')`、
+  `call_user_func('f')`、`array_map('f', …)` 因此照 PHP 一样工作（声明前查询也为 true，
+  因为 JS 会提升声明）；注册表是每请求的，`shutdown` 清空，不会串到别的请求。
+  仍然不挂到 `globalThis`，所以直接写 `globalThis.f` 会拿到 `undefined`。
 - **`mb_check_encoding()` 只对 UTF-8/ASCII 有意义**：其它单字节字符集一律返回 `true`
   （任何字节序列都能当单字节字符集解释）。
 - `chown()` 在 Windows 上恒为 `false`（无法用这种方式改属主）；`readlink()` 在 Windows
@@ -202,6 +207,27 @@ UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
   加载扩展，其余线程等它完成（此前有竞争）。
 - `include` 后面没有路径（如 `echo include`）现在是编译错误 `empty include path`；
   此前这种写法会让编译器原地打转。
+
+## 0.9.17 补充（PHP 行为对拍）
+
+- **`tests/conformance/`**：269 条「同一表达式，PHP 与 JHP 必须同一答案」用例，
+  期望值由真 PHP 生成（`tools/gen_conformance.php`），`ctest` 里的 `conformance`
+  测试逐条 diff；CI 另跑一次带明细的版本。差异不再是"看起来差不多"。
+- **`json_encode()` 与 PHP 同形**：默认把 `/` 转成 `\/`、非 ASCII 转成 `\uXXXX`，
+  `JSON_UNESCAPED_UNICODE` / `JSON_UNESCAPED_SLASHES` / `JSON_HEX_TAG|AMP|APOS|QUOT` /
+  `JSON_FORCE_OBJECT` / `JSON_PRETTY_PRINT` 都生效。要"人类可读的中文 JSON"记得加
+  `JSON_UNESCAPED_UNICODE`——PHP 默认也不加。
+- **`print_r()` 带 `Array\n(` 头**，嵌套同理；`var_export()` / `var_dump()` 未变。
+- **`gettype()`** 返回 `integer` / `double` / `string` / `array` / `object` / `boolean` / `NULL`
+  （此前数字一律 `number`）。JS 值本身没有 int/float 之分，按是否为整数判断。
+- **`round()`** 支持第三个参数 `PHP_ROUND_HALF_DOWN/EVEN/ODD`。
+- **`preg_replace($limit)`**、**`preg_split($limit, $flags)`**、**`preg_grep()` 保留键**
+  与 PHP 一致；`$1` 反向引用在 `$limit` 路径下也正确展开。
+- **`mbstring` 扩展**新增 `mb_convert_case()`、`mb_internal_encoding()`、
+  `mb_substr_count()` 和 `MB_CASE_*` 常量；内部编码恒为 UTF-8。
+- **`hex2bin()` 返回真正的 UTF-8 文本**（字节序列按 UTF-8 解码），非法字节仍是 U+FFFD；
+  **`base64_decode($s, true)`** 严格模式对非法输入返回 `false`。
+- **`html_entity_decode()` 单遍解码**：`&amp;quot;` 得到 `&quot;`，不会再解成 `"`。
 
 ## 0.9.15 补充（补齐手册函数面）
 
@@ -238,8 +264,9 @@ UTF-16 字符计数，处理中文请用 `mb_substr` / `mb_strlen`。
 
 - `if (cond) echo ...;` / `else echo ...;` / `while (cond) echo ...;` 这类单语句写法
   现在和带花括号一样会被改写成 `echo(...)`；`print_r` / `printf` 仍按普通调用处理。
-- `hash()` / `hash_hmac()` 支持 `md5` `sha1` `sha256`；`sha384`/`sha512` 等未内置的算法
-  返回 `false`（不再静默退化成 sha256），`hash_hmac()` 也不再忽略算法名。
+- `hash()` / `hash_hmac()` 支持 `md5` `sha1` `sha256` `sha512`（0.9.17 补上 sha512）；
+  `sha384`/`sha224` 等未内置的算法返回 `false`（不再静默退化成 sha256），
+  `hash_hmac()` 也不再忽略算法名。
 - 新增 `serialize()` / `unserialize()`（PHP 文本格式，对象拍平成关联数组）、
   `addslashes()` / `stripslashes()`、`strtr()`、`chunk_split()`、`strpbrk()`、
   `array_diff()` / `array_intersect()` / `array_merge_recursive()` / `uasort()` / `uksort()`。

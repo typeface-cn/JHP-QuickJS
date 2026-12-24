@@ -20,7 +20,7 @@ ok(crypt("pass", "$5$rounds=1000$salt$") === "$5$rounds=1000$salt$efY5sspsB5/gVj
 ok(crypt("a", "$6$saltsaltsaltsalt$") === "$6$saltsaltsaltsalt$DP7RKwIAffNVkse07h81vGJPWDF76gNeAC4uPJCCkFWHLPik.W93LLqJrcFH.34lltMy/1Fnyp4XpnITscBtA.", 'crypt long salt');
 
 /* ---- zlib ------------------------------------------------------------- */
-var payload = "hello world hello world \u4e2d\u6587 \u2713";
+var payload = "hello world hello world 中文 ✓";
 ok(gzuncompress(gzcompress(payload)) === payload, 'gzcompress roundtrip');
 ok(gzdecode(gzencode(payload)) === payload, 'gzencode roundtrip');
 ok(gzuncompress("eJzLSM3JyVfIQJAAOi4GfQ==") === "hello hello hello", 'inflate dynamic block');

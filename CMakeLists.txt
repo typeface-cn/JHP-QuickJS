@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.16 LANGUAGES C)
+project(jhp VERSION 0.9.17 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -248,26 +248,32 @@ if(JHP_BUILD_FPM)
 endif()
 
 if(JHP_BUILD_APACHE)
-    set(JHP_APACHE_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/apache/include"
-        CACHE PATH "Apache httpd include directory")
-    if(NOT WIN32 AND (NOT EXISTS "${JHP_APACHE_INCLUDE_DIR}/httpd.h"
-                      OR JHP_APACHE_INCLUDE_DIR MATCHES "third_party/apache"))
-        # Linux/macOS: fall back to the installed httpd dev package so the
-        # module can be built (and loaded by a real httpd) without the
-        # Apache Lounge download.  The third_party tree only ever holds the
-        # Windows header set, so on Linux it is treated as "not found".
+    # third_party/apache only ever holds the Apache Lounge header set that
+    # tools/fetch_deps.py unpacks for the Windows build; on every other platform
+    # the installed httpd dev headers are used so the module links against the
+    # real httpd.  A stale, half-populated third_party tree must never shadow
+    # the system package: it would fail deep inside apr headers instead of
+    # giving a clear "not found" warning.
+    if(WIN32)
+        set(JHP_APACHE_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/apache/include"
+            CACHE PATH "Apache httpd include directory")
+    else()
+        set(_jhp_apache_hdr "")
         foreach(cand /usr/include/apache2 /usr/local/include/apache2
-                     /usr/include/httpd /opt/homebrew/include/httpd)
+                     /usr/include/httpd /opt/homebrew/include/httpd
+                     /opt/local/include/apache2)
             if(EXISTS "${cand}/httpd.h")
-                set(JHP_APACHE_INCLUDE_DIR "${cand}")
+                set(_jhp_apache_hdr "${cand}")
                 break()
             endif()
         endforeach()
+        set(JHP_APACHE_INCLUDE_DIR "${_jhp_apache_hdr}"
+            CACHE PATH "Apache httpd include directory")
         foreach(cand /usr/include/apr-1.0 /usr/include/apr-1
-                     /usr/local/include/apr-1.0)
-            if(EXISTS "${cand}/apr.h" AND NOT exists_apr_done)
-                set(exists_apr_done TRUE)
-                set(JHP_APR_INCLUDE_DIR "${cand}")
+                     /usr/local/include/apr-1.0 /opt/homebrew/include/apr-1)
+            if(EXISTS "${cand}/apr.h")
+                set(JHP_APR_INCLUDE_DIR "${cand}" CACHE PATH "Apache APR include directory")
+                break()
             endif()
         endforeach()
     endif()
@@ -478,6 +484,20 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_functions PROPERTIES PASS_REGULAR_EXPRESSION "functions OK")
     add_test(NAME cli_lint_error COMMAND jhp -l ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/bad.jhp)
     set_tests_properties(cli_lint_error PROPERTIES WILL_FAIL TRUE)
+    # PHP conformance: replay tests/conformance/cases.txt and diff every answer
+    # against the values a real PHP recorded in expected.txt.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME conformance
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_conformance.py
+                         --jhp $<TARGET_FILE:jhp>
+                         --expected ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/expected.txt
+                         --cases ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/cases.txt)
+        set_tests_properties(conformance PROPERTIES PASS_REGULAR_EXPRESSION "CONFORMANCE OK")
+    else()
+        message(STATUS "python3 not found - PHP conformance test disabled")
+    endif()
     if(JHP_BUILD_CGI)
         add_test(NAME cgi_hello COMMAND jhp-cgi -f ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello.jhp)
         set_tests_properties(cgi_hello PROPERTIES

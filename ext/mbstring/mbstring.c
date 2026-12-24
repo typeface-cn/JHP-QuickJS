@@ -242,8 +242,7 @@ static JSValue mb_str_split(jhp_args *a)
 static JSValue mb_strwidth(jhp_args *a)
 {
     size_t len = 0, i = 0;
-    const char *s = jhp_arg_string(a, 0, &len);
-    long long w = 0;
+    const char *s = jhp_arg_string(a, 0, &len);    long long w = 0;
     if (!s)
         return jhp_ret_int(a, 0);
     while (i < len) {
@@ -409,6 +408,77 @@ static JSValue mb_check_encoding(jhp_args *a)
     return jhp_ret_bool(a, kind >= 0);        /* single byte encodings always fit */
 }
 
+/* MB_CASE_TITLE: upper-case the first letter of each word, fold the rest */
+static JSValue mb_convert_case(jhp_args *a)
+{
+    size_t len = 0, i = 0, o = 0;
+    const char *s = jhp_arg_string(a, 0, &len);
+    long long mode = jhp_arg_int(a, 1, 0);
+    char *out;
+    JSValue v;
+    int prev_letter = 0;
+
+    if (!s)
+        return jhp_ret_string(a, "");
+    if (mode == 0)                              /* MB_CASE_UPPER */
+        return mb_casetrans(a, 1);
+    if (mode == 1 || mode == 3)                 /* MB_CASE_LOWER / MB_CASE_FOLD */
+        return mb_casetrans(a, 0);
+    out = (char *)malloc(len + 4);
+    if (!out)
+        return jhp_ret_string(a, "");
+    while (i < len) {
+        unsigned int cp = 0;
+        int adv = u8_decode((const unsigned char *)s + i, len - i, &cp);
+        int is_letter;
+        if (adv <= 0)
+            break;
+        is_letter = (cp < 0x80) ? ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z'))
+                                : (cp >= 0xC0 && cp <= 0x24F && cp != 0xD7 && cp != 0xF7);
+        if (is_letter) {
+            o += (size_t)u8_encode(case_map(cp, !prev_letter), out + o);
+        } else {
+            memcpy(out + o, s + i, (size_t)adv);
+            o += (size_t)adv;
+        }
+        prev_letter = is_letter;
+        i += (size_t)adv;
+    }
+    out[o] = '\0';
+    v = jhp_ret_string_len(a, out, o);
+    free(out);
+    return v;
+}
+
+/* mb_internal_encoding(): UTF-8 is the only real encoding here, but the
+   getter/setter pair keeps ports of PHP code working */
+static JSValue mb_internal_encoding(jhp_args *a)
+{
+    if (jhp_arg_count(a) == 0 || jhp_arg_is_undefined(a, 0))
+        return jhp_ret_string(a, "UTF-8");
+    return jhp_ret_bool(a, 1);
+}
+
+static JSValue mb_substr_count(jhp_args *a)
+{
+    size_t hlen = 0, nlen = 0, i;
+    const char *hay = jhp_arg_string(a, 0, &hlen);
+    const char *needle = jhp_arg_string(a, 1, &nlen);
+    long long n = 0;
+
+    if (!hay || !needle || nlen == 0 || nlen > hlen)
+        return jhp_ret_int(a, 0);
+    for (i = 0; i + nlen <= hlen;) {
+        if (memcmp(hay + i, needle, nlen) == 0) {
+            n++;
+            i += nlen;
+        } else {
+            i++;
+        }
+    }
+    return jhp_ret_int(a, n);
+}
+
 static const jhp_function_entry mb_functions[] = {
     { "mb_strlen", mb_strlen, 1 },
     { "mb_substr", mb_substr, 3 },
@@ -417,6 +487,9 @@ static const jhp_function_entry mb_functions[] = {
     { "mb_strtoupper", mb_strtoupper, 1 },
     { "mb_str_split", mb_str_split, 2 },
     { "mb_strwidth", mb_strwidth, 1 },
+    { "mb_convert_case", mb_convert_case, 2 },
+    { "mb_internal_encoding", mb_internal_encoding, 1 },
+    { "mb_substr_count", mb_substr_count, 2 },
     { "mb_convert_encoding", mb_convert_encoding, 3 },
     { "mb_check_encoding", mb_check_encoding, 2 },
     { NULL, NULL, 0 }

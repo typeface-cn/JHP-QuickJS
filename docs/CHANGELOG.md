@@ -1,5 +1,63 @@
 # 变更记录
 
+## 0.9.17
+
+按 PHP 手册逐项对拍：新增 PHP 期望值驱动的符合性测试，并修掉它暴露出的 32 个不一致
+
+- **符合性测试（新增）**：`tests/conformance/cases.txt` 271 条用例（24 类：字符串、
+  数组、数学、日期、路径、变量、函数、正则、JSON、哈希与编码、URL、多字节、ctype、
+  过滤器、输出控制等），每条表达式必须在 PHP 与 JHP 上都是合法代码。
+  - `tools/gen_conformance.php` 用真 PHP 生成 `tests/conformance/expected.txt`（269 条
+    期望值，PHP 8.1.2 记录，随仓库提交，CI 不需要 PHP）。
+  - `tools/gen_conformance_cases.py` 把语料变成可运行的 `.jhp`（每条包 `try/catch`，
+    一条失败不影响其它条）。
+  - `tools/run_conformance.py` 跑 `jhp` 并逐条 diff（`2` 与 `2.0` 视为相等，异常统一收敛
+    成 `__ERR__`），ctest 新增 `conformance` 测试，`--strict` 语义是“一条差异都不许有”。
+  - 结果：**269/269 全绿**，ctest 21/21。
+- **PHP 字符串转义语义（编译器）**：`"\\s"` 在 PHP 里是两个字节，在 JS 里是一个，
+  于是 `preg_*` 全系失效。`src/core/jhp_compile.c` 新增 `convert_php_strings()`，编译前
+  把每个 `'…'` / `"…"` 按 PHP 规则重写：未知转义保留反斜杠、`\e`→ESC、
+  `\xHH`/八进制按**字节**处理（`"\xc3\xa9"` 合成一个 `é`，`strlen` 与 PHP 一致）、
+  `\uHHHH` 保持字面量（PHP 只认 `\u{...}`）；`include "路径"` 的字面量同步反转义。
+- **顶层函数可被名字回调**：模板整体包在 IIFE 里，`function f(){}` 原本不是全局属性，
+  `function_exists('f')` / `call_user_func('f')` / `array_map('f', …)` 全部失效。现在编译器
+  在程序开头插入 `__jhp_publish({...})`（利用 JS 提升，声明前也能查到），运行时用
+  每请求的注册表保存，`shutdown` 清空，不污染全局、不影响后续请求。
+- **补齐/修正的实现**：
+  - `mbstring` 扩展新增 `mb_convert_case()`（TITLE 按词首字母）、`mb_internal_encoding()`、
+    `mb_substr_count()`；常量 `MB_CASE_*`。
+  - `json_encode()` 改为 PHP 兼容序列化：默认转义 `/` 与非 ASCII（`\uXXXX`），支持
+    `JSON_UNESCAPED_UNICODE` / `JSON_UNESCAPED_SLASHES` / `JSON_HEX_TAG|AMP|APOS|QUOT` /
+    `JSON_FORCE_OBJECT` / `JSON_PRETTY_PRINT`（4 空格，空数组 `[]`、空对象 `{}`）。
+  - `count($v, COUNT_RECURSIVE)` 只累加数组元素；`array_map()` 支持多数组与字符串回调；
+    `array_reduce()` 支持字符串回调，对象按值遍历；`array_reverse($a, true)` 保留键；
+    `array_fill()` 起始为 0 时返回列表；`explode()` 的 `limit>0` 保留尾部整段。
+  - `round()` 支持 `PHP_ROUND_HALF_DOWN/EVEN/ODD`；补 `CAL_GREGORIAN` 等日历常量。
+  - `intval($s, 0)` 自动识别 `0x`/`0b`；`boolval("0")` 为 false；`gettype()` 返回
+    `integer`/`double`/`string`/`array`/`object`/`boolean`/`NULL`；`is_callable('名')` 为 true。
+  - `print_r()` 输出补回 `Array\n(...)` 头；`html_entity_decode()` 改为单遍解码
+    （`&amp;quot;` 不会二次解码）；`ucfirst()`/`lcfirst()` 只折 ASCII（PHP 按字节处理）。
+  - `preg_replace()` 支持 `$limit`（含 `$1` 反向引用展开）；`preg_split()` 支持
+    `PREG_SPLIT_NO_EMPTY`/`DELIM_CAPTURE`；`preg_grep()` 保留输入键。
+  - `hash()` 支持 `sha512`（`hash_algos()` 同步）；`base64_decode($s, true)` 严格模式返回
+    false；`hex2bin()` 输出真正的 UTF-8 字节；`parse_url()` 解析 `user:pass@`。
+  - `filter_var(..., FILTER_SANITIZE_FULL_SPECIAL_CHARS)`（522）；`constant()` 回落到
+    内置常量（`constant("PHP_EOL")` 可用）。
+- 回归：`tests/cases/parity.jhp`、`functions.jhp` 里 `\uXXXX` 写法改为 PHP 语义下等价的
+  `\xHH`/字面字符；`compat.jhp` 的 `hash('sha512')` 断言从 false 改为真实摘要。
+
+- **字符串重写不再误伤正则字面量**：JS 的 `/['"]/` 里带引号，原先会被当成字符串开头
+  并把后面的源文本吞掉。现在 `convert_php_strings()` 与 `collect_top_functions()` 都用
+  `regex_starts_here()` + `skip_regex()` 跳过正则字面量（按“`/` 前一个字符不能结束表达式”
+  的通用判据识别，含字符类与转义），`/['"]/`、`/[{}]/` 这类写法恢复正常。
+- **CMake 的 Apache 头文件探测**：非 Windows 平台只用系统 httpd 头（`/usr/include/apache2`
+  等），不再被 `third_party/apache` 里那份 Windows 用的头文件残留劫持——以前遇到半拉子
+  残留树会在 `apr_errno.h` 里报一堆 “expected declaration specifiers”；找不到系统头时
+  只给一条警告并跳过模块，不再中断整个构建。
+- **全量验证（本轮）**：`ctest` 21/21、符合性 269/269、覆盖率 428/428（555 个全局名）、
+  ASAN+UBSAN（含 leak 检测）全绿、FastCGI 冒烟与 Apache 冒烟各 1 次通过、`examples/`
+  四个模板输出正常；把源码包解压到干净目录重新 configure + build 也是零告警 21/21。
+
 ## 0.9.16
 
 消掉 Windows 上唯一一条编译告警

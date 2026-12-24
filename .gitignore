@@ -16,3 +16,6 @@ third_party/apache/
 .DS_Store
 build-win/
 third_party/apache-dist/
+tests/conformance/generated.jhp
+__pycache__/
+*.pyc

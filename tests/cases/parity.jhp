@@ -224,12 +224,12 @@ ok(filter_has_var(INPUT_SERVER, 'REQUEST_METHOD') === true, 'filter_has_var');
 
 /* ---- bytes vs characters, mbstring, process/env extras ---------------- */
 ok(bin2hex("中") === "e4b8ad", 'bin2hex counts UTF-8 bytes');
-ok(strlen("中文h\u00e9llo") === 12, 'strlen counts UTF-8 bytes');
-ok(mb_convert_encoding("中文\u00e9", "ISO-8859-1", "UTF-8") === "??\u00e9", 'mb_convert_encoding');
+ok(strlen("中文h\xc3\xa9llo") === 12, 'strlen counts UTF-8 bytes');
+ok(mb_convert_encoding("中文\xc3\xa9", "ISO-8859-1", "UTF-8") === "??\xc3\xa9", 'mb_convert_encoding');
 ok(mb_convert_encoding("abc", "UTF-8", "UTF-8") === "abc", 'mb_convert_encoding identity');
 ok(mb_check_encoding("中文", "UTF-8") === true, 'mb_check_encoding utf-8');
 ok(mb_check_encoding("abc", "ASCII") === true, 'mb_check_encoding ascii');
-ok(mb_check_encoding("\u00e9", "ASCII") === false, 'mb_check_encoding ascii reject');
+ok(mb_check_encoding("\xc3\xa9", "ASCII") === false, 'mb_check_encoding ascii reject');
 var _la = sys_getloadavg();
 ok(_la === false || (is_array(_la) && _la.length === 3), 'sys_getloadavg shape');
 ok(chown("/nonexistent/jhp-parity", 0) === false, 'chown missing file');
