@@ -21,7 +21,7 @@ python3 tools/php_coverage.py --missing  # 只列缺口，方便照着补
 python3 tools/php_coverage.py --strict   # 有缺口就退出码 1（可接进 CI）
 ```
 
-## 当前结果（0.9.13）
+## 当前结果（0.9.14）
 
 ```
 字符串           66/67   98.5%  missing: metaphone

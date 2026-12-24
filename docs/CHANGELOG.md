@@ -1,5 +1,18 @@
 # 变更记录
 
+## 0.9.14
+
+修 0.9.13 在 Windows 上跑覆盖率步骤时的崩溃
+- `tools/php_coverage.py` 在 cp1252 控制台下 `print()` 中文类目名直接抛
+  `UnicodeEncodeError: 'charmap' codec ...`，0.9.13 的 CI 因此在前 19 项测试
+  全绿之后挂在新增的 “PHP function coverage” 步骤（退出码 1，后面一步都没跑）。
+  现在脚本启动时把 stdout/stderr 重配成 UTF-8（`errors="replace"`），
+  另在 workflow 里给这一步加 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`
+  和 `continue-on-error: true`——覆盖率是信息项，不该挡住出包。
+- 顺带确认：Windows 上用最新 QuickJS **0.19.0** 编译零告警，
+  `jhp8apache2_4.dll`、ctest 19/19（含 `cli_parity`）全过。
+
+
 ## 0.9.13
 
 照着 PHP 手册补齐功能面，覆盖率 94.6%（405/428），并给出可复跑的核对工具

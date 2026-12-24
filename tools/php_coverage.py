@@ -64,6 +64,15 @@ def read_inventory():
 
 
 def main():
+    # Windows consoles default to a legacy code page (cp1252/cp936); the
+    # category names in php-functions.txt are UTF-8, so force UTF-8 output
+    # instead of letting print() raise UnicodeEncodeError under CI.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--missing", action="store_true", help="print gaps only")
     ap.add_argument("--strict", action="store_true", help="non-zero exit on gaps")
