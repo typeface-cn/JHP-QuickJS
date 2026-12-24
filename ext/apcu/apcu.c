@@ -268,7 +268,13 @@ static JSValue js_store(jhp_args *a)
         return jhp_ret_bool(a, s != NULL);
     }
     {
-        const char *val = jhp_arg_string(a, 1, &vlen);
+        const char *val;
+
+        /* arrays and objects have no slot representation: refuse them instead of
+           caching String(value) and handing back "[object Object]" later */
+        if (!JS_IsString(a->argv[1]))
+            return jhp_ret_bool(a, 0);
+        val = jhp_arg_string(a, 1, &vlen);
         if (!val || vlen > APCU_VAL_MAX)
             return jhp_ret_bool(a, 0);
         spin_lock();

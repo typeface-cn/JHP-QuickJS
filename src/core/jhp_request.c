@@ -74,6 +74,34 @@ const char *jhp_request_env(jhp_request *r, const char *name)
     return r ? jhp_table_get(&r->env, name) : NULL;
 }
 
+void jhp_request_import_environ(jhp_request *r)
+{
+    char **e;
+    if (!r)
+        return;
+#ifdef _WIN32
+    /* <stdlib.h> already declares _environ with the CRT's linkage; declaring it
+       again is what MSVC reports as C4273 */
+    e = _environ;
+#else
+    extern char **environ;
+    e = environ;
+#endif
+    for (; e && *e; e++) {
+        const char *eq = strchr(*e, '=');
+        char name[256];
+        size_t n;
+        if (!eq)
+            continue;
+        n = (size_t)(eq - *e);
+        if (n == 0 || n >= sizeof(name))
+            continue;
+        memcpy(name, *e, n);
+        name[n] = '\0';
+        jhp_request_set_env(r, name, eq + 1);
+    }
+}
+
 int jhp_request_set_body(jhp_request *r, const char *data, size_t len)
 {
     char *copy;
@@ -516,8 +544,19 @@ int jhp_run_file(jhp_request *r, const char *path, int is_include)
         jhp_log(JHP_LOG_ERROR, "%s", r->error);
         if (jhp_ini_get_bool("jhp.display_errors", 1)) {
             jhp_buf page;
+            int html = jhp_ini_get_bool("jhp.html_errors", 0);
             jhp_buf_init(&page);
-            jhp_buf_printf(&page, "\n<b>JHP Compile error</b>: %s\n", r->error);
+            /* compiler messages quote file names and source text, i.e. user
+               data: escape them like any other error text */
+            if (html) {
+                jhp_buf_appends(&page, "\n<br />\n<b>JHP Compile error</b>: ");
+                append_escaped(&page, r->error, 1);
+                jhp_buf_appends(&page, "\n");
+            } else {
+                jhp_buf_appends(&page, "\nCompile error: ");
+                append_escaped(&page, r->error, 0);
+                jhp_buf_appends(&page, "\n");
+            }
             jhp_sapi_write(r, page.data, page.len);
             jhp_buf_free(&page);
         }

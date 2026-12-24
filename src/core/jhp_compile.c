@@ -926,6 +926,13 @@ static void emit_expr_fragment(jhp_buf *b, const char *s, size_t n)
     size_t i = 0;
     while (i < n) {
         char c = s[i];
+        /* PHP spells the receiver "$this"; the JS equivalent is "this" */
+        if (c == '$' && i + 5 <= n && !strncmp(s + i, "$this", 5) &&
+            (i + 5 == n || !is_ident(s[i + 5]))) {
+            jhp_buf_appends(b, "this");
+            i += 5;
+            continue;
+        }
         if (c == '-' && i + 1 < n && s[i + 1] == '>') {
             jhp_buf_appendc(b, '.');
             i += 2;
@@ -1115,8 +1122,11 @@ static void esc_interp(jhp_buf *b, const char *p, const char *end, const char **
                 jhp_buf_free(&tmp);
                 first = 0;
             }
-            if (!first)
-                jhp_buf_appends(b, " + ");
+            /* a string that starts with an interpolation still has to be a
+               string: '"$n"' is "5", not the number 5 */
+            if (first)
+                jhp_buf_appends(b, "\"\"");
+            jhp_buf_appends(b, " + ");
             jhp_buf_appendc(b, '(');
             emit_expr_fragment(b, q, (size_t)(e - q));
             jhp_buf_appendc(b, ')');
@@ -1314,8 +1324,122 @@ static char *convert_php_strings(const char *code, size_t len, size_t *outlen)
 static int compile_code_raw(cstate *cs, const char *code, size_t len, const char *from,
                             size_t line0);
 
+/* Translate the PHP spellings that are pure syntax before any other rewrite:
+   "$o->p" -> "$o.p", "$o?->p" -> "$o?.p", "$this" -> "this".  Doing it here,
+   string- and comment-aware, keeps every later pass (foreach, append, include)
+   looking at plain JS, and leaves "a->b" inside a literal alone.
+
+   "i-->0" must keep meaning "(i--) > 0", so an arrow preceded by '-' is left
+   as it is. */
+static char *normalize_arrows(const char *code, size_t len, size_t *out_len)
+{
+    char *out = malloc(len + 1);
+    size_t i = 0, o = 0;
+    char last = 0;
+
+    if (!out)
+        return NULL;
+    while (i < len) {
+        char c = code[i];
+
+        if (c == '"' || c == '\'' || c == '`') {
+            char quote = c;
+            out[o++] = code[i++];
+            while (i < len) {
+                out[o++] = code[i];
+                if (code[i] == '\\' && i + 1 < len) {
+                    out[o++] = code[i + 1];
+                    i += 2;
+                    continue;
+                }
+                if (code[i] == quote) {
+                    i++;
+                    break;
+                }
+                i++;
+            }
+            last = quote;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && code[i + 1] == '/') {
+            while (i < len && code[i] != '\n')
+                out[o++] = code[i++];
+            continue;
+        }
+        if (c == '/' && i + 1 < len && code[i + 1] == '*') {
+            while (i + 1 < len && !(code[i] == '*' && code[i + 1] == '/'))
+                out[o++] = code[i++];
+            if (i < len)
+                out[o++] = code[i++];
+            if (i < len)
+                out[o++] = code[i++];
+            continue;
+        }
+        if (c == '/' && regex_starts_here(last)) {
+            size_t e = skip_regex(code, i, len);
+            if (e > i) {
+                while (i < e)
+                    out[o++] = code[i++];
+                last = '/';
+                continue;
+            }
+        }
+        if (c == '?' && i + 2 < len && code[i + 1] == '-' && code[i + 2] == '>') {
+            out[o++] = '?';
+            out[o++] = '.';
+            i += 3;
+            last = '.';
+            continue;
+        }
+        if (c == '-' && i + 1 < len && code[i + 1] == '>' && last != '-') {
+            out[o++] = '.';
+            i += 2;
+            last = '.';
+            continue;
+        }
+        if (c == '$' && i + 5 <= len && !strncmp(code + i, "$this", 5) &&
+            (i + 5 == len || !is_ident(code[i + 5]))) {
+            out[o++] = 't';
+            out[o++] = 'h';
+            out[o++] = 'i';
+            out[o++] = 's';
+            i += 5;
+            last = 's';
+            continue;
+        }
+        out[o++] = c;
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
+            last = c;
+        i++;
+    }
+    out[o] = 0;
+    *out_len = o;
+    return out;
+}
+
+static int compile_code_conv(cstate *cs, const char *code, size_t len, const char *from,
+                             size_t line0);
+
 static int compile_code(cstate *cs, const char *code, size_t len, const char *from,
                         size_t line0)
+{
+    char *conv;
+    size_t convlen = 0;
+    int rc;
+
+    {
+        size_t nlen = 0;
+        char *norm = normalize_arrows(code, len, &nlen);
+        if (!norm)
+            return set_err(cs, "out of memory while rewriting object operators");
+        rc = compile_code_conv(cs, norm, nlen, from, line0);
+        free(norm);
+        return rc;
+    }
+}
+
+static int compile_code_conv(cstate *cs, const char *code, size_t len, const char *from,
+                             size_t line0)
 {
     char *conv;
     size_t convlen = 0;
@@ -1533,11 +1657,83 @@ static int rewrite_func_args(cstate *cs, const char *code, size_t chunk, size_t 
     return 0;
 }
 
+/* Is the construct starting at i a statement of its own?  Only then may a
+   literal include be inlined: inlining splices the file's statements in place,
+   so inside an expression ("$x = include 'a.jhp'", "echo (include 'a.jhp')")
+   the result would be a syntax error or the wrong value. */
+static int at_stmt_boundary(const char *code, size_t i)
+{
+    size_t k = i;
+
+    while (k > 0 && (code[k - 1] == ' ' || code[k - 1] == '\t' || code[k - 1] == '\r'))
+        k--;
+    if (k == 0)
+        return 1;
+    {
+        char prev = code[k - 1];
+        if (prev == ';' || prev == '{' || prev == '}' || prev == '\n' || prev == ':')
+            return 1;
+        /* "if (c) include 'x';" / "while (c) include 'x';" */
+        if (prev == ')')
+            return 1;
+        if (k >= 4 && !strncmp(code + k - 4, "else", 4))
+            return 1;
+        if (k >= 2 && !strncmp(code + k - 2, "do", 2))
+            return 1;
+    }
+    return 0;
+}
+
+/* End of the include operand when the construct sits inside a larger
+   expression: the first top-level ";" / "," or the ")" that closes a bracket
+   opened before the operand. */
+static size_t expr_bound(const char *code, size_t from, size_t len)
+{
+    size_t i = from;
+    int depth = 0;
+    char quote = 0;
+
+    while (i < len) {
+        char c = code[i];
+        if (quote) {
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+            if (c == quote)
+                quote = 0;
+            i++;
+            continue;
+        }
+        if (c == '\'' || c == '"' || c == '`') {
+            quote = c;
+            i++;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+            i++;
+            continue;
+        }
+        if (c == ')' || c == ']' || c == '}') {
+            if (depth == 0)
+                break;
+            depth--;
+            i++;
+            continue;
+        }
+        if (depth == 0 && (c == ';' || c == ','))
+            break;
+        i++;
+    }
+    return i;
+}
+
 static int rewrite_dyn_include(cstate *cs, const char *code, size_t chunk, size_t *pi,
                                size_t len, const char *from, size_t line0)
 {
     size_t i = *pi, j;
-    int once = 0, paren = 0;
+    int once = 0, paren = 0, boundary = 0;
     size_t e, expr_end;
 
     /* longer names first: "require" is a prefix of "require_once" */
@@ -1562,22 +1758,34 @@ static int rewrite_dyn_include(cstate *cs, const char *code, size_t chunk, size_
         while (j < len && (code[j] == ' ' || code[j] == '\t'))
             j++;
     }
-    if (j < len && (code[j] == '\'' || code[j] == '"'))
-        return 0;                       /* literal: compile-time inlining wins */
-    e = stmt_end(code, j, len);
-    expr_end = e;
-    if (expr_end > j && code[expr_end - 1] == ';')
-        expr_end--;
-    while (expr_end > j && (code[expr_end - 1] == ' ' || code[expr_end - 1] == '\n' ||
-                            code[expr_end - 1] == '\r' || code[expr_end - 1] == '\t'))
-        expr_end--;
-    if (paren && expr_end > j && code[expr_end - 1] == ')')
-        expr_end--;
+    if (j < len && (code[j] == '\'' || code[j] == '"') && at_stmt_boundary(code, i))
+        return 0;                       /* literal statement: compile-time inlining wins */
+    boundary = at_stmt_boundary(code, i);
+    if (boundary) {
+        e = stmt_end(code, j, len);
+        expr_end = e;
+        if (expr_end > j && code[expr_end - 1] == ';')
+            expr_end--;
+        while (expr_end > j && (code[expr_end - 1] == ' ' || code[expr_end - 1] == '\n' ||
+                                code[expr_end - 1] == '\r' || code[expr_end - 1] == '\t'))
+            expr_end--;
+        if (paren && expr_end > j && code[expr_end - 1] == ')')
+            expr_end--;
+    } else {
+        /* inside an expression the operand ends at the first top-level ";",
+           "," or at the ")" that closes an outer bracket: "echo (include
+           'a.jhp');" must not swallow echo's ")" */
+        expr_end = expr_bound(code, j, len);
+        e = expr_end;
+        while (expr_end > j && (code[expr_end - 1] == ' ' || code[expr_end - 1] == '\n' ||
+                                code[expr_end - 1] == '\r' || code[expr_end - 1] == '\t'))
+            expr_end--;
+    }
     if (expr_end <= j) {
         set_err(cs, "%s: empty include path", from ? from : "?");
         return -1;
     }
-    {
+    if (boundary) {
         char *folded = fold_string_expr(code + j, expr_end - j, from);
         if (folded) {
             char *full = resolve_include(cs->r, from, folded);
@@ -1620,8 +1828,14 @@ static int rewrite_dyn_include(cstate *cs, const char *code, size_t chunk, size_
        script) */
     emit_s(cs, ", ");
     emit_js_string(cs, from ? from : "");
-    emit_s(cs, ");");
-    *pi = e;
+    if (boundary) {
+        emit_s(cs, ");");
+        *pi = e;
+    } else {
+        /* leave the ";" / ")" / "," that follows to the normal scanner */
+        emit_s(cs, ")");
+        *pi = expr_end;
+    }
     return 1;
 }
 
@@ -2135,7 +2349,8 @@ static int rewrite_array_append(cstate *cs, const char *code, size_t chunk, size
     if (k + 1 < len && (code[k + 1] == '=' || code[k + 1] == '>'))
         return 0;
 
-    /* the lvalue must be a variable chain: $a, $a[0], $a["k"]["j"] */
+    /* the lvalue must be a variable chain: $a, $a[0], $a["k"]["j"],
+       $o->items, this.items */
     lv = i;
     depth = 0;
     while (lv > 0) {
@@ -2160,9 +2375,20 @@ static int rewrite_array_append(cstate *cs, const char *code, size_t chunk, size
             lv--;
             continue;
         }
+        if (c == '.') {
+            lv--;
+            continue;
+        }
+        if (c == '>' && lv >= 2 && code[lv - 2] == '-') {   /* "->" */
+            lv -= 2;
+            continue;
+        }
         break;
     }
-    if (lv >= i || code[lv] != '$')
+    if (lv >= i)
+        return 0;
+    if (code[lv] != '$' &&
+        !(i - lv >= 4 && !strncmp(code + lv, "this", 4) && !is_ident(code[lv + 4])))
         return 0;
 
     e = stmt_end(code, k + 1, len);
@@ -2173,7 +2399,9 @@ static int rewrite_array_append(cstate *cs, const char *code, size_t chunk, size
 
     if (lv > chunk)
         emit(cs, code + chunk, lv - chunk);
-    /* "$a[] = $v" auto-vivifies in PHP: "(a = a || []).push(v)" */
+    /* "$a[] = $v" auto-vivifies in PHP: "(a = a || []).push(v)".  The lvalue
+       text is copied verbatim, so "->" and "$this" have to be translated here
+       too - the scanner will not see these bytes again. */
     emit_s(cs, "(");
     emit(cs, code + lv, i - lv);
     emit_s(cs, " = ");

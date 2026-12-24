@@ -1,0 +1,49 @@
+<?js
+/* APCu is a scalar-only shared segment: strings <= 1008 bytes, keys <= 63 bytes,
+   and anything that is not a bool/number/string must be refused rather than
+   silently flattened to "[object Object]". */
+function ok(c, what) { if (!c) throw new Error('apcu: ' + what); }
+
+apcu_clear_cache();
+ok(apcu_enabled() === true, 'enabled');
+ok(apcu_store("n", 41) === true, 'store int');
+ok(apcu_store("s", "abc") === true, 'store string');
+ok(apcu_store("b", false) === true, 'store false');
+ok(apcu_store("d", 1.5) === true, 'store double');
+
+ok(apcu_fetch("n") === 41, 'fetch int');
+ok(apcu_fetch("s") === "abc", 'fetch string');
+ok(apcu_fetch("b") === false, 'fetch false');
+ok(apcu_fetch("d") === 1.5, 'fetch double');
+ok(apcu_fetch("missing") === false, 'fetch missing');
+
+/* add only succeeds when the key is absent */
+ok(apcu_add("s", "zzz") === false, 'add existing');
+ok(apcu_add("fresh", "v") === true, 'add fresh');
+ok(apcu_exists("fresh") === true, 'exists');
+ok(apcu_delete("fresh") === true, 'delete');
+
+/* counters */
+ok(apcu_inc("n") === 42, 'inc');
+ok(apcu_inc("n", 8) === 50, 'inc by');
+ok(apcu_dec("n", 2) === 48, 'dec');
+
+/* arrays and objects are not representable */
+ok(apcu_store("arr", ["a" => 1]) === false, 'store array refused');
+ok(apcu_store("obj", new Object()) === false, 'store object refused');
+ok(apcu_fetch("arr") === false, 'array never landed');
+
+/* length limits */
+var longkey = "";
+for (var i = 0; i < 64; i++) longkey += "k";
+ok(apcu_store(longkey, "x") === false, 'key too long');
+var longval = "";
+for (var j = 0; j < 1009; j++) longval += "v";
+ok(apcu_store("lv", longval) === false, 'value too long');
+
+var info = apcu_cache_info();
+ok(typeof info === "object" && info !== null, 'cache_info');
+ok(typeof apcu_sma_info() === "object", 'sma_info');
+
+echo "apcu OK\n";
+js?>

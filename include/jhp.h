@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#define JHP_VERSION       "0.9.25"
+#define JHP_VERSION       "0.9.26"
 #define JHP_API_VERSION   20261223u
 #define JHP_MODULE_ABI    20261223u
 
@@ -93,6 +93,9 @@ JHP_API int          jhp_lint_file(const char *path, char *err, size_t errlen);
 JHP_API void         jhp_request_end(jhp_request *r);
 
 JHP_API int          jhp_request_set_env(jhp_request *r, const char *name, const char *value);
+/* copy the process environment into the request, so $_SERVER/$_ENV/getenv()
+   agree in SAPIs that do not receive a CGI-style environment (jhp, jhp-cgi -f) */
+JHP_API void         jhp_request_import_environ(jhp_request *r);
 JHP_API int          jhp_request_set_body(jhp_request *r, const char *data, size_t len);
 JHP_API int          jhp_request_add_header(jhp_request *r, const char *name, const char *value);
 JHP_API int          jhp_request_set_argv(jhp_request *r, int argc, const char *const *argv);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.25 LANGUAGES C)
+project(jhp VERSION 0.9.26 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -456,6 +456,15 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_str PROPERTIES PASS_REGULAR_EXPRESSION "str OK")
     # source-review regressions: %i in sprintf, prototype pollution through
     # query-string keys, sha512/checkdnsrr leaks, foreach temporaries
+    # str_replace is the one string helper whose PHP semantics (arrays, order,
+    # by-ref count, empty needle) replaceAll() cannot express
+    # apcu only holds scalars, and the limits are part of the contract
+    add_test(NAME cli_apcu COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/apcu.jhp)
+    set_tests_properties(cli_apcu PROPERTIES PASS_REGULAR_EXPRESSION "apcu OK")
+    add_test(NAME cli_objops COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/objops.jhp)
+    set_tests_properties(cli_objops PROPERTIES PASS_REGULAR_EXPRESSION "objops OK")
+    add_test(NAME cli_strfns COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/strfns.jhp)
+    set_tests_properties(cli_strfns PROPERTIES PASS_REGULAR_EXPRESSION "strfns OK")
     add_test(NAME cli_regress COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/regress.jhp)
     set_tests_properties(cli_regress PROPERTIES PASS_REGULAR_EXPRESSION "regress OK")
     # the error page is built from user data: with html_errors=1 the message has
@@ -478,6 +487,23 @@ if(JHP_BUILD_TESTS)
     # contains it, then jhp.include_path
     add_test(NAME cli_include_dirs COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/incdirs/main.jhp)
     set_tests_properties(cli_include_dirs PROPERTIES PASS_REGULAR_EXPRESSION "incdirs OK")
+
+    # a literal include inside an expression runs at runtime: splicing the
+    # file's statements into "$v = include 'a.jhp'" was a syntax error
+    add_test(NAME cli_include_expr COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/inc_expr/main.jhp)
+    set_tests_properties(cli_include_expr PROPERTIES PASS_REGULAR_EXPRESSION "INC-EXPR OK")
+
+    # the compiler's own message quotes file names from the template, so it is
+    # user data and has to be escaped like any thrown value
+    add_test(NAME cli_compile_error_escape COMMAND jhp -d html_errors=1
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/bad_include.jhp)
+    set_tests_properties(cli_compile_error_escape PROPERTIES
+        PASS_REGULAR_EXPRESSION "&lt;img src=x")
+
+    # $_ENV / filter_input(INPUT_ENV) / getenv() see the same environment
+    add_test(NAME cli_env COMMAND jhp -r "echo filter_input(INPUT_ENV,'JHP_ENV_PROBE')==='env42'&&$_ENV['JHP_ENV_PROBE']==='env42'?'ENV OK':'';")
+    set_tests_properties(cli_env PROPERTIES PASS_REGULAR_EXPRESSION "ENV OK"
+        ENVIRONMENT "JHP_ENV_PROBE=env42")
 
     # inflate output cap (compressed input is bounded, the output is not)
     add_test(NAME cli_zlib_limit COMMAND jhp -d zlib.max_output_size=64K

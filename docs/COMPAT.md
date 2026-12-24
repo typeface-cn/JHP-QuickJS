@@ -31,13 +31,14 @@
 | `foreach (...): ... endforeach;` | 同上 | 可跨 `<?js ... js?>` 分块，`endforeach;` 编译成 `}` |
 | `if (...): ... elseif (...): ... else: ... endif;` | `if (...) { } else if (...) { } else { }` | 同样可跨块 |
 | `while (...): ... endwhile;`、`for (...): ... endfor;`、`switch (...): ... endswitch;` | 对应 `{ }` | `case`/`default` 与 JS 一致 |
-| `"$name"`、`"{$a['k']}"`、`"$a[k]"`、`"$o->p"` | 编译成 `字符串 + 变量` 连接 | 单引号不插值；`\$` 保持字面量 |
+| `"$name"`、`"{$a['k']}"`、`"$a[k]"`、`"$o->p"` | 编译成 `字符串 + 变量` 连接 | 单引号不插值；`\$` 保持字面量；单个插值也是字符串（`"$n"` 是 `"5"`） |
 | `$a . $b`、`$a .= $b` | `+`、`+=` | 无空格且右侧是标识符的 `.` 视为 JS 成员访问（`$a.length`） |
 | `$a[] = $v` | `($a = $a \|\| []).push($v)`，未定义时自动建数组 | 与 PHP 的自动建索引一致 |
 | `echo (expr), $b;` | `echo((expr), $b)` | `echo(...)` 后不跟逗号时仍是普通函数调用 |
 
-**仍是 JS 的地方**：`->` 属性的成员访问在普通表达式里写成 `.`（在字符串插值里
-`"$o->p"` 会被翻译）；`&&`/`||` 与 `and`/`or` 都可用；`===` 与 `==` 的差别与 JS 相同。
+**仍是 JS 的地方**：`->` 与 `?->` 会被翻译成 `.` / `?.`（`$this` 也别名成 `this`），
+但 `Foo::bar` 这种静态访问要写成 `Foo.bar`；`&&`/`||` 与 `and`/`or` 都可用；`===` 与 `==`
+的差别与 JS 相同。
 
 **未初始化变量**：PHP 读未赋值的变量只发 `E_WARNING`/`E_NOTICE` 并当 `null`，
 JS 里读未声明的标识符是 `ReferenceError`。所以模板里请先写 `$sum = 0;` 再累加；
@@ -75,9 +76,12 @@ JS 里读未声明的标识符是 `ReferenceError`。所以模板里请先写 `$
 
 **差异**：只支持 UTF-8 字节语义的 `strlen`；多字节计数请用 `mb_strlen`（`jhp_mbstring.dll`）。
 
-**改用 JS 写法**（这些名字 JHP 不再提供，语义与内建完全一致）：
-`str_replace`→`s.replaceAll(a, b)`、`str_repeat`→`s.repeat(n)`、
-`str_contains`/`str_starts_with`/`str_ends_with`→`includes`/`startsWith`/`endsWith`。
+**改用 JS 写法**（这些名字 JHP 不提供，语义与内建完全一致）：
+`str_repeat`→`s.repeat(n)`、`str_contains`/`str_starts_with`/`str_ends_with`→
+`includes`/`startsWith`/`endsWith`。
+
+`str_replace()` 例外，0.9.26 起提供：它的数组搜索/替换、按序替换、`&$count` 出参与
+"空针跳过"都不是 `String.prototype.replaceAll()` 能表达的。
 
 **转义**：字符串字面量按 **PHP 规则**解释（0.9.17 起），`"/\s+/"` 就是 PHP 里的那个正则，
 不需要写成 `"/\\s+/"`。编译器会把每个 `'…'`/`"…"` 重写成等价的 JS：
@@ -297,19 +301,24 @@ mail_last_error();   // 上一次失败的原因，成功时是空串
 ## 明确未实现
 
 完整清单与"为什么"见 `docs/PHP-COVERAGE.md`（可跑 `python3 tools/php_coverage.py` 复核）。
-到 0.9.13 为止还缺的是这几类：
+按 0.9.26 的实测复核，现在剩下的只有这几类：
 
-- **需要引擎作用域**：`compact()` / `extract()` / `get_defined_vars()`、
-  `func_get_args()` / `func_num_args()` / `func_get_arg()`。JS 不把局部变量列表交给函数，
-  用 ES6 剩余参数 `function f(...args)` 代替。
-- **需要外部库**：`gzcompress` 系（zlib）、`gethostbyname`/`fsockopen` 系（socket 层）、
-  `get_headers`。JHP 除 QuickJS 外不引第三方库，这几类请写扩展或交给外部进程。
-- **语义不适用**：`proc_open`/`proc_close`（只有一次性捕获输出的 `exec`/`shell_exec`）、
-  `interface_exists`（JS 无 interface）、`crypt`（用 `password_hash`）、`metaphone`（用 `soundex`）。
-- `flock()`：保留函数名但始终返回 `false`（文件锁未接进运行时）。
-- 引用传递（`&$x`）：JS 没有引用，数组/对象天然共享。
-- `ext\jhp_pdo`、`jhp_curl`、`jhp_gd`、`jhp_openssl` 尚未提供；HTTP 客户端请用宿主能力或在扩展里实现。
-- 输出压缩、OPcache 之类的字节码缓存（模板编译缓存已覆盖大部分收益）。
+- **引擎作用域的半实现**：`compact()` / `extract()` / `get_defined_vars()` /
+  `func_get_args()` 系能工作，但靠编译器改写（`__jhp_compact`、剩余参数），只在模板
+  顶层与普通函数里可靠；`eval`、箭头函数、`with` 之类的动态作用域拿不到。要绝对可靠的
+  写法是显式传数组，或 `function f(...args)`。
+- **没有对应语义**：`umask()`（进程级 setter 对多 worker 无意义）、`pcntl_*`（JHP 不用
+  子进程）、`dl()`（扩展由 ini 的 `extension=` 加载）、`set_include_path` 类的运行时改写
+  （`include_path` 只在启动时读一次）。
+- **引用传递（`&$x`）**：JS 没有引用，数组/对象天然共享；`exec()` 的出参要传对象，
+  见 `docs/MANUAL.md` 的"标准库参考 / 进程"。
+- `flock()`：保留函数名但始终返回 `false`（文件锁没有接进运行时）。需要互斥时用
+  APCu 的原子 `apcu_add()`/`apcu_inc()`，或把临界区交给宿主的单 worker 队列。
+- **扩展缺口**：`ext\jhp_pdo`、`jhp_curl`、`jhp_gd`、`jhp_openssl` 未提供；HTTP 客户端用
+  内置 `file_get_contents('http://…')` / `httpFetch()`，TLS 由宿主（Caddy/nginx/Apache）
+  终结。
+- 输出压缩（`zlib.output_compression`）、OPcache 之类的字节码缓存（模板编译缓存已覆盖
+  大部分收益）。
 
 ## 0.9.13 补充（PHP 手册对位）
 
@@ -342,7 +351,7 @@ mail_last_error();   // 上一次失败的原因，成功时是空串
 
 ## 0.9.17 补充（PHP 行为对拍）
 
-- **`tests/conformance/`**：257 条「同一表达式，PHP 与 JHP 必须同一答案」用例，
+- **`tests/conformance/`**：243 条「同一表达式，PHP 与 JHP 必须同一答案」用例，
   期望值由真 PHP 生成（`tools/gen_conformance.php`），`ctest` 里的 `conformance`
   测试逐条 diff；CI 另跑一次带明细的版本。差异不再是"看起来差不多"。
 - **`json_encode()` 与 PHP 同形**：默认把 `/` 转成 `\/`、非 ASCII 转成 `\uXXXX`，

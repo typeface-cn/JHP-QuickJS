@@ -1,0 +1,14 @@
+<?js
+/* a literal include in expression position is a runtime include: it must
+   output the file and evaluate to something truthy, not splice statements
+   into the middle of an expression */
+$v = include __DIR__ . '/part.jhp';
+echo "assign=" . ($v !== 0 && $v !== false ? "ok" : "fail") . "\n";
+
+function load() { return include __DIR__ . '/part.jhp'; }
+$w = load();
+echo "return=" . ($w !== 0 && $w !== false ? "ok" : "fail") . "\n";
+
+echo (include __DIR__ . '/part.jhp');
+echo "INC-EXPR OK\n";
+js?>

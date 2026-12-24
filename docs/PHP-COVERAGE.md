@@ -85,11 +85,12 @@ ctest 里的 `conformance` 测试就是最后一行；CI 另有同名步骤，�
 JS 内建完全一致，JHP 不再起别名：模板里写 `Math.abs(x)`、`Number.isFinite(x)` 即可。
 
 0.9.21 再扩到 47 个：凡是「一个内建方法就够」的也不再包一层——
-`str_replace`→`replaceAll`、`str_repeat`→`repeat`、`str_contains`/`str_starts_with`/`str_ends_with`→
+`str_repeat`→`repeat`、`str_contains`/`str_starts_with`/`str_ends_with`→
 `includes`/`startsWith`/`endsWith`、`array_push`/`array_pop`/`array_shift`/`array_unshift`→
 `push`/`pop`/`shift`/`unshift`、`is_array`/`is_string`/`is_bool`/`is_int`/`is_float`/`is_null`→
 `Array.isArray`/`typeof`/`Number.isInteger`/…、`rawurlencode`/`rawurldecode`→
 `encodeURIComponent`/`decodeURIComponent`。
+（`str_replace` 在 0.9.26 起改为真实实现——数组、`&$count` 与空针语义 `replaceAll` 表达不了，已从映射表移除。）
 映射表在 `tools/js-native-map.txt`，`php_coverage.py` 把它们算作「已覆盖」，所以
 `--strict` 仍是 428/428。
 

@@ -38,7 +38,6 @@ is_finite  = Number.isFinite
 is_infinite = !Number.isFinite(x)（Infinity / -Infinity）
 pi         = Math.PI
 lcg_value  = Math.random
-str_replace = s.replaceAll(a, b)（数组形式改用正则 / 逐个 replaceAll）
 str_repeat  = s.repeat(n)
 str_contains = s.includes(n)
 str_starts_with = s.startsWith(n)

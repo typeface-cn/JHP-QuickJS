@@ -202,6 +202,34 @@
         var re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
         return s.replace(re, String(replace));
     }
+    /* str_replace($search, $replace, $subject, &$count): all four accept arrays
+       on the search/replace side and subject may be an array of strings */
+    function str_replace(search, replace, subject, count) {
+        var searches = Array.isArray(search) ? search : [search];
+        var repls = Array.isArray(replace) ? replace : [replace];
+        var n = 0;
+        function one(sub) {
+            var s = String(sub), i, pat, rep, out, from, at;
+            for (i = 0; i < searches.length; i++) {
+                pat = String(searches[i]);
+                if (pat === '') continue;          /* PHP skips the empty needle */
+                rep = repls.length === 1 ? String(repls[0]) :
+                      (repls[i] === undefined ? '' : String(repls[i]));
+                out = '';
+                from = 0;
+                while ((at = s.indexOf(pat, from)) >= 0) {
+                    out += s.slice(from, at) + rep;
+                    from = at + pat.length;
+                    n++;
+                }
+                s = out + s.slice(from);
+            }
+            return s;
+        }
+        var res = Array.isArray(subject) ? subject.map(one) : one(subject);
+        if (count && typeof count === 'object') count.value = n;
+        return res;
+    }
     function str_pad(s, len, pad, type) {
         s = String(s); pad = pad === undefined ? ' ' : String(pad);
         if (s.length >= len) return s;
@@ -1634,7 +1662,8 @@
         var parts = String(hash).split('$');
         if (parts.length < 5) return false;
         var salt = parts[3];
-        return J.sha256(String(pw) + salt) === parts[4];
+        /* compare in constant time: "===" leaks how many leading bytes matched */
+        return hash_equals(parts[4], J.sha256(String(pw) + salt));
     }
     function error_log(msg, type, dest) {
         J.log(3, String(msg));
@@ -1716,6 +1745,11 @@
             server.REQUEST_URI = (server.SCRIPT_NAME || '/') + (qs ? ('?' + qs) : '');
         }
         G.$_SERVER = server;
+        /* $_ENV is what filter_input(INPUT_ENV) reads.  $_ENV is created with
+           the context, i.e. before the SAPI hands over the environment, so an
+           empty object here means "fill it now" */
+        if (!G.$_ENV || Object.keys(G.$_ENV).length === 0)
+            G.$_ENV = J.envAll ? J.envAll() : {};
 
         G.$_GET = get;
         G.$_POST = post;
@@ -1991,7 +2025,8 @@
         gettype: gettype, intval: intval, floatval: floatval, doubleval: floatval,
         strval: strval, boolval: boolval, settype: settype,
         strlen: strlen, substr: substr, strpos: strpos, stripos: stripos, strrpos: strrpos,
-        strstr: strstr, str_ireplace: str_ireplace, str_pad: str_pad, strtolower: strtolower,
+        strstr: strstr, str_ireplace: str_ireplace, str_replace: str_replace,
+        str_pad: str_pad, strtolower: strtolower,
         strtoupper: strtoupper, ucfirst: ucfirst, lcfirst: lcfirst, ucwords: ucwords,
         trim: trim, ltrim: ltrim, rtrim: rtrim, chop: rtrim,
         explode: explode, implode: implode, join: implode, strrev: strrev, str_split: str_split,

@@ -1,0 +1,63 @@
+<?js
+/* PHP object operator in template code: "$o->p" / "$o->m()" / "$o?->p" must reach
+   JS as member access, while "-->" keeps meaning "(x--) > y" and a bare "->" in
+   a string literal is untouched. */
+function ok(c, what) { if (!c) throw new Error('objops: ' + what); }
+
+class Counter {
+    constructor(start) { this.n = start; }
+    add(d) { this.n += d; return this; }
+    get() { return this.n; }
+}
+
+$c = new Counter(1);
+$c->add(2)->add(3);
+ok($c->n === 6, 'property read');
+ok($c->get() === 6, 'method call');
+ok($c->n === 6 && $c->get() === 6, 'chained call returns this');
+
+$o = { x: 7 };
+ok($o->x === 7, 'object literal property');
+$o->x = 8;
+ok($o->x === 8, 'property write');
+$nil = null;
+ok(($nil?->x) === undefined, 'nullsafe on null');
+ok($o?->x === 8, 'nullsafe on object');
+
+/* array of objects: "->" after an unquoted index */
+$list = [ new Counter(1), new Counter(2) ];
+ok($list[1]->get() === 2, 'index then arrow');
+
+/* "$this" inside a method uses plain JS, and "->" works on "$this" too */
+class Box { constructor(v) { this.v = v; } twice() { return $this->v * 2; } }
+ok((new Box(4))->twice() === 8, 'arrow on new expression and $this');
+
+/* "->" inside a string is data, not an operator */
+ok("a->b" === 'a->b', 'arrow inside string literal');
+ok("$o->x" === '8', 'arrow inside interpolation');
+
+/* "-->" must still parse as (x--) > y */
+$i = 3;
+$seen = 0;
+while ($i --> 0) { $seen++; }
+ok($i === -1 && $seen === 3, 'x-->y stays a decrement');
+
+/* "[] =" append keeps working through the object operator */
+$bag = { items: [] };
+$bag->items[] = "a";
+$bag->items[] = "b";
+ok(implode(",", $bag->items) === "a,b", 'append via ->');
+$grid = { rows: { k: [] } };
+$grid->rows["k"][] = 1;
+ok(count($grid->rows["k"]) === 1, 'append via -> then index');
+
+/* a comment and a regex containing "->" are not operators */
+$n = 1;   /* -> not an operator here */
+ok($n === 1, 'arrow in block comment');
+ok(preg_match("/a->b/", "a->b") === 1, 'arrow in regex');
+var $thisfoo = 9;
+ok($thisfoo === 9, '$thisfoo is not $this');
+ok((true ? 1 : 2) === 1, 'ternary still parses');
+
+echo "objops OK\n";
+js?>

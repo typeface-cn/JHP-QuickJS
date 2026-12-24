@@ -123,6 +123,9 @@ static void set_env_from_process(jhp_request *r, const char *script, int argc, c
                            "OS", "COMPUTERNAME", "USERNAME", "LANG", NULL };
     int i;
 
+    /* like PHP's CLI, $_SERVER/$_ENV show the process environment; getenv() and
+       filter_input(INPUT_ENV) then agree with them */
+    jhp_request_import_environ(r);
     if (JHP_GETCWD(cwd, sizeof(cwd))) {
         jhp_request_set_env(r, "PWD", cwd);
         if (script && script[0] != '/' && script[0] != '\\' &&

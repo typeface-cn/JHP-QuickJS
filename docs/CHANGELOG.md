@@ -1,3 +1,66 @@
+## 0.9.26
+
+第三轮全量复查（`src/core` 14 个 C 文件、5 个 SAPI、5 个扩展、`include/`、prelude 3903 行、
+CMake、workflow、tools/tests），修掉 7 处实测缺陷，并把文档补齐：README 重写、
+新增 `docs/MANUAL.md`（完整手册）、`docs/COMPAT.md` 去掉已经不成立的"未实现"条目。
+
+- **修（编译器）：字面量 `include` 出现在表达式位置时生成非法或错误语义的 JS。**
+  `include` 在语句位置是编译期内联（把被包含文件的语句摊进当前位置），但同一套内联也被
+  用在了表达式里：`echo (include 'a.jhp');` 会把文件语句塞进括号，得到
+  `SyntaxError: Unexpected token ';'`；`$v = include 'a.jhp';` 则把
+  `__jhp.write(...)` 的返回值（字节数）当成 include 的值，`var_dump()` 之类的右值场景
+  全部走偏。现在编译器先判断 include 是否独占一个语句（`at_stmt_boundary()`）：只有语句
+  位置的**字面量**才内联，其余一律改写成运行期 `__jhp.include(path, from)` /
+  `__jhp.includeOnce(path, from)`；表达式边界的表达式切片改用 `expr_bound()`，不再把外层
+  的 `)` / `,` 吃进来。被包含文件照常输出，`include` 的值是解析后的路径（失败为 `0`）。
+  用例：`cli_include_expr`（`tests/cases/inc_expr/`）。
+- **修（错误页）：编译错误的 HTML 页面没有转义。** 编译期异常走的是另一条输出路径，
+  仍然 `printf("\n<b>JHP Compile error</b>: %s\n")` 直接拼 `r->error`，而编译错误的文案
+  里会引用模板中的文件名（`included file not found: "<img src=x onerror=...>.jhp"`），
+  等于把模板作者写的字符串当标记渲染。现在按 `jhp.html_errors` 走
+  `append_escaped()`，与运行期异常一致；纯文本模式输出 `Compile error: ...`，不再带 `<b>`。
+  用例：`cli_compile_error_escape`。
+- **修（环境变量）：`$_ENV` 永远为空，`filter_input(INPUT_ENV)` 恒返回 null。**
+  `jhp_install_superglobals()` 用请求的环境表建 `$_ENV`，但它在上下文创建时执行，那时
+  SAPI 还没交环境；prelude 的 boot 又只写 `$_SERVER`，`$_ENV` 就一直是空对象。同时
+  CLI 只导入了 9 个白名单变量，`$_SERVER` 里也看不到进程环境。现在新增
+  `jhp_request_import_environ()`（核心，POSIX `environ` / Windows `_environ`），
+  `jhp` 与 `jhp-cgi -f` 都调用它，prelude 在 boot 时补空 `$_ENV`。
+  `$_ENV['X']`、`filter_input(INPUT_ENV,'X')`、`getenv('X')` 三者一致。
+  用例：`cli_env`。
+- 文档：`README.md` 重写（准确的目录结构、ini 查找顺序含"可执行文件同目录"、五个 SAPI、
+  扩展与嵌入入口、测试与平台矩阵）；新增 `docs/MANUAL.md`，按"模板语言 → 运行时与超全局
+  → 配置全表 → SAPI 部署 → 标准库参考 → 扩展开发 → 安全与限制 → 调试 → 性能 → FAQ"
+  组织；`docs/COMPAT.md` 删掉"gzcompress/fsockopen/get_headers/compact/func_get_args
+  未实现"这段早已过时的描述。
+- **补（标准库）：`str_replace()` 缺失。** 0.9.21 把它归到"用 `replaceAll()` 代替"那一类，
+  但 PHP 的数组搜索/替换、按序替换、`&$count` 出参、"空针跳过"都不是 `replaceAll()` 能
+  表达的，模板里一用就报 `ReferenceError`。现在按 PHP 语义实现（四个参数都接受数组，
+  `$subject` 为数组时逐项替换），并从 `tools/js-native-map.txt` 移除该映射。
+  `str_repeat`/`str_contains`/`str_starts_with`/`str_ends_with` 继续不提供（JS 内建语义
+  完全一致，符合"不包一层"的既有取舍）。用例：`cli_strfns`。
+- **修（安全）：`password_verify()` 用 `===` 比较摘要。** 字符串比较在第一个不同字节处
+  返回，泄露"前多少字节匹配"。改用 `hash_equals()`（常数时间）。
+- **补（语言）：`->` 与 `?->` 没被当成成员访问。** 编译器只把 `"$o->p"` 这类**字符串
+  插值片段**里的 `->` 翻成 `.`，代码里的 `$o->prop`、`$o->method()` 原样进 JS，得到
+  `SyntaxError: unexpected token: '>'`——PHP 模板最常见的一句写法直接不能用。
+  现在在编译前做一遍字符串/注释/正则感知的归一化（`normalize_arrows()`）：`->`→`.`、
+  `?->`→`?.`、`$this`→`this`，`i-->0` 仍是 `(i--) > 0`（前面是 `-` 时不改）。因为这步
+  先于其它改写，`$o->items[] = $v`、`$o->rows["k"][] = $v` 这类 append 链也一并可用。
+- **补（语言）：`$this` 不是 `this`。** 类方法里 `$this->v` 会去找全局 `$this`，得到
+  `ReferenceError`。现在归一化步骤与插值片段都把 `$this` 别名成 `this`（`$thisfoo` 不受
+  影响）。
+- **修（编译器）：单段插值丢掉了"字符串性"。** `"$n"` 编译成 `(n)` 而不是 `("" + n)`，
+  于是 `"$n" === "5"` 为假、`json_encode("$n")` 输出 `5` 而不是 `"5"`。字符串只要以插值
+  开头就补一个 `"" +` 头，`"$n"` 现在确实是字符串。
+- **修（扩展）：`apcu_store()` 会把数组/对象静默存成 `"[object Object]"`。** 槽位只支持
+  bool/整数/浮点/字符串，原来的兜底走 `jhp_arg_string()`，把非标量 `String()` 化之后照样
+  写进去并返回 `true`，读回来是那串字面量——数据静默丢失。现在非标量直接返回 `false`。
+  用例：`cli_apcu`（键 63 字节、值 1008 字节上限一并断言）。
+- 测试：32→38，新增 `cli_include_expr`、`cli_compile_error_escape`、`cli_env`、
+  `cli_strfns`、`cli_objops`（`->`/`?->`/`$this`）、`cli_apcu`；Release 与 ASan（开 LSan）
+  均 38/38。
+
 ## 0.9.25
 
 补掉 0.9.24 复查里留给决策的五件事。五项都做了实测对照（同一个模板分别跑 0.9.24 和

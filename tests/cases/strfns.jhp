@@ -1,0 +1,15 @@
+<?js
+/* str_replace($search, $replace, $subject, &$count): arrays on both sides, an
+   array subject, and the by-ref count - the parts replaceAll() cannot express */
+var ok = true;
+ok = ok && str_replace("a", "b", "banana") === "bbnbnb";
+ok = ok && str_replace(["a", "n"], ["1", "2"], "banana") === "b12121";
+ok = ok && str_replace("x", "y", "abc") === "abc";
+var cnt = {};
+ok = ok && str_replace("a", "b", "banana", cnt) === "bbnbnb" && cnt.value === 3;
+var arr = str_replace("a", "z", ["aa", "ba"]);
+ok = ok && arr[0] === "zz" && arr[1] === "bz";
+ok = ok && str_replace("", "x", "ab") === "ab";
+ok = ok && str_replace(["a", "b"], "x", "ab") === "xx";     /* one replacement, reused */
+echo ok ? "strfns OK\n" : "strfns FAILED\n";
+js?>

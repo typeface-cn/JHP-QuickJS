@@ -156,31 +156,9 @@ static int read_stdin_body(jhp_request *r)
     return 1;
 }
 
-#ifdef _WIN32
-/* _environ already comes from <stdlib.h> with the CRT's own linkage; declaring
- * it again here made MSVC warn C4273 "inconsistent dll linkage". */
-#define JHP_ENVIRON _environ
-#else
-extern char **environ;
-#define JHP_ENVIRON environ
-#endif
-
 static void import_environment(jhp_request *r)
 {
-    char **e = JHP_ENVIRON;
-    for (; e && *e; e++) {
-        const char *eq = strchr(*e, '=');
-        char name[256];
-        size_t n;
-        if (!eq)
-            continue;
-        n = (size_t)(eq - *e);
-        if (n == 0 || n >= sizeof(name))
-            continue;
-        memcpy(name, *e, n);
-        name[n] = '\0';
-        jhp_request_set_env(r, name, eq + 1);
-    }
+    jhp_request_import_environ(r);
     if (!jhp_request_env(r, "REQUEST_METHOD"))
         jhp_request_set_env(r, "REQUEST_METHOD", "GET");
     if (!jhp_request_env(r, "GATEWAY_INTERFACE"))
