@@ -196,6 +196,7 @@ t L U e T I O P Z c r u v` 等格式符。
 | `ext\php_apcu.dll` | `ext\jhp_apcu.dll` |
 | `ext\php_mbstring.dll` | `ext\jhp_mbstring.dll` |
 | `ext\php_mysqli.dll`（+ mysqlnd） | `ext\jhp_mysqli.dll`（自带协议实现，见下） |
+| `mail()`（核心；Unix 走 sendmail，Windows 走 SMTP） | `ext\jhp_mail.dll` 的 `mail()`（SMTP 或写 .eml） |
 
 ## 魔术常量与 include
 
@@ -247,6 +248,44 @@ PHP 的 mysqli 是 libmysqlclient/mysqlnd 的一层壳；JHP 不链接任何 MyS
   `mysqli_store_result` / `use_result` 的分离、异步查询、`MYSQLI_OPT_*` 选项、SSL。
 - 对拍：`tests/mysqli_parity.php`（PHP）与 `tests/cases/mysqli_parity.jhp`（JHP）打印同一份
   27 行报告，`python3 tools/mysqli_smoke.py` 逐字节比较，当前完全一致。
+
+## 扩展：jhp_mail
+
+PHP 的 `mail()` 是核心函数：Unix 上把信交给 `sendmail`，Windows 上用一个极简 SMTP 客户端。
+JHP 没有 sendmail，也没有第三方 MTA 库，所以 `ext/jhp_mail` 自己实现 SMTP 客户端，
+`mail()` 的签名与 PHP 相同：
+
+```js
+mail("Bob <bob@example.test>", "主题", "正文",
+     "From: JHP <jhp@example.test>\nCc: carol@example.test\nBcc: dave@example.test");
+mail_last_error();   // 上一次失败的原因，成功时是空串
+```
+
+| ini 键 | 说明 |
+| --- | --- |
+| `mail.transport` | `smtp`（默认）或 `file`（把信写成 `<mail.save_dir>/<时间戳>-<随机>.eml`） |
+| `mail.smtp_host` / `mail.smtp_port` | 默认 `127.0.0.1:25`；也认 PHP 的 `SMTP` / `smtp_port` |
+| `mail.smtp_user` / `mail.smtp_pass` | 需要认证时填；也认 `auth_username` / `auth_password`、`smtp_username` / `smtp_password` |
+| `mail.smtp_auth` | `auto`（默认，服务器支持哪个用哪个）/ `plain` / `login` / `none` |
+| `mail.helo` | EHLO 名字，默认 `localhost` |
+| `mail.from` / `mail.from_name` | 信封发件人与 `From:` 头；也认 `sendmail_from` |
+| `mail.timeout` | 秒，默认 10 |
+| `mail.auto_mime` | 1 = 正文非 ASCII 且调用方没给 `Content-Type` 时补 `MIME-Version` / `charset=UTF-8` / `8bit`（默认 0，和 PHP 一样不补） |
+| `mail.save_dir` | `transport=file` 的落地目录 |
+
+- 收件人来自 `$to` 与附加头里的 `Cc:` / `Bcc:`；`Bcc:` 会从发出的头里删掉，只留在 RCPT 里。
+  `From:` 头存在就用它做信封发件人，否则依次看 `$additional_params` 的 `-f addr`、`mail.from`。
+- 与 PHP 一致的地方：`To:` / `Subject:` / 附加头 / 空行 / 正文的排列顺序，点填充前的
+  CRLF 归一，`$message` 末尾没有换行也会补一个；`-f` 之外的 `$additional_params` 只对 sendmail 有意义，
+  这里忽略。
+- 安全：收件人、主题、任意头值里出现裸 CR/LF 一律拒绝（`mail()` 返回 `false`，`mail_last_error()`
+  说明是头注入），地址里也不能有空格、尖括号、逗号。
+- **未实现**：TLS（`mail.smtp_secure=ssl|tls|starttls` 会直接报错，因为 JHP 没有 TLS 栈）、
+  8BITMIME 以外的 SMTP 扩展协商、`DSN`、附件与 MIME 编码（自己拼头，或把正文换成 base64 后
+  指定 `Content-Transfer-Encoding`）。
+- 对拍：`tests/mail_parity.php` 让 PHP 走 `sendmail_path` 捕获它真正写出的字节，
+  `tests/cases/mail_parity.jhp` 用文件传输写出同一封信，`tools/mail_smoke.py` 逐行比较；
+  `tools/smtp_sink.py` 是一个本地 SMTP 接收器，用来验证握手、AUTH、信封和点填充。
 
 ## 明确未实现
 

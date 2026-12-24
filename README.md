@@ -29,8 +29,12 @@ js?>
 - **时区**：自带约 60 个常用时区（含美/欧/澳/新夏令时规则），Windows 无 tzdata 也能正确
   `date()`/`mktime()`/`strtotime()`；默认时区取 `date.timezone` ini，否则 UTC。
 - **扩展机制**：`ext\jhp_apcu.dll`（共享内存缓存）、`ext\jhp_mbstring.dll`（UTF-8 字符串）、
-  `ext\jhp_mysqli.dll`（MySQL/MariaDB 客户端）、`ext\jhp_demo.dll`（示例）。一个 DLL 导出一个
-  `jhp_module_entry()` 即可，和 PHP 的 `get_module()` 同构。
+  `ext\jhp_mysqli.dll`（MySQL/MariaDB 客户端）、`ext\jhp_mail.dll`（SMTP 发信）、
+  `ext\jhp_demo.dll`（示例）。一个 DLL 导出一个 `jhp_module_entry()` 即可，和 PHP 的 `get_module()` 同构。
+- **自带发信**：`jhp_mail` 实现 `mail($to, $subject, $message, $headers, $params)`，
+  内置 SMTP 客户端（AUTH PLAIN/LOGIN、点填充、CRLF 归一、多收件人、Cc/Bcc 从回调头里取），
+  也可以把信写成 `.eml`（`mail.transport=file`，离线测试用）。没有 TLS，需要 STARTTLS 的
+  服务器会直接报错说清楚；收件人/主题里的换行会被当成头注入拒掉。
 - **自带 MySQL 客户端**：`jhp_mysqli` 不链接 libmysqlclient，自己说 MySQL 线协议
   （text protocol），`mysqli_connect` / `mysqli_query` / `mysqli_fetch_assoc` … 的返回值与
   PHP 的 mysqli 逐行对得上（`tests/mysqli_parity.php` 与 `tests/cases/mysqli_parity.jhp` 同源对拍）。

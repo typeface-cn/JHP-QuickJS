@@ -1,3 +1,34 @@
+## 0.9.23
+
+`ext/jhp_mail.dll` — `mail()` on top of a self-contained SMTP client.
+
+- `mail($to, $subject, $message, $additional_headers, $additional_params)` and
+  `mail_last_error()`.  No sendmail, no libcurl, no external MTA: the module speaks
+  SMTP itself (greeting, EHLO/HELO fallback, AUTH PLAIN/LOGIN, MAIL/RCPT/DATA/QUIT)
+  with the platform sockets library only (`ws2_32` on Windows).
+- Message assembly matches PHP's byte for byte: `To:`, `Subject:`, the caller's
+  headers in order, blank line, body; CRLF normalised, dot-stuffed on the wire,
+  trailing newline added when the caller omitted it.  `Cc:`/`Bcc:` are lifted into
+  the envelope and `Bcc:` is stripped from what goes out; `From:` (or `-f`, or
+  `mail.from`) becomes the envelope sender.
+- Header injection is refused instead of sent: a bare CR/LF in a recipient, subject
+  or header value makes `mail()` return `false` with an explanation.
+- Two transports: `smtp` (default, `mail.smtp_host` / `mail.smtp_port` / user / pass /
+  `mail.smtp_auth` / `mail.helo` / `mail.timeout`, and PHP's `SMTP`, `smtp_port`,
+  `auth_username`, `auth_password`, `sendmail_from` are honoured as aliases) and
+  `file`, which writes `<mail.save_dir>/<ts>-<rand>.eml` so the tests and offline
+  setups need no server.  `mail.auto_mime=1` adds `charset=UTF-8`/`8bit` for
+  non-ASCII bodies (off by default, like PHP).
+- No TLS: `mail.smtp_secure=ssl|tls|starttls` fails with an error that says JHP has
+  no TLS stack, rather than silently sending credentials in the clear.
+- Tests: `tests/cases/mail.jhp` runs through the file transport in ctest (`cli_mail`,
+  writes a message and reads it back, plus three rejection cases).  `tools/smtp_sink.py`
+  is a local SMTP receiver; `tools/mail_smoke.py` drives it (AUTH PLAIN *and* LOGIN, a
+  deliberately wrong password, envelope and dot-stuffing checks) and diffs the payload
+  against PHP's own `mail()` output captured through `sendmail_path` — currently
+  10 lines identical.
+- Windows CI expects `build/bin/ext/jhp_mail.dll`; both bundled ini files load it.
+
 ## 0.9.22
 
 `ext/jhp_mysqli.dll` — 在 0.9.21 的树上新增的 MySQL/MariaDB 客户端，自己说线协议。

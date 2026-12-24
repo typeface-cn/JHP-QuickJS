@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 
 set(JHP_EXT_TARGETS "")
 
-foreach(ext apcu mbstring demo mysqli)
+foreach(ext apcu mbstring demo mysqli mail)
     add_library(jhp_${ext} MODULE ${ext}/${ext}.c)
     target_link_libraries(jhp_${ext} PRIVATE jhp_shared)
     target_include_directories(jhp_${ext} PRIVATE ${CMAKE_SOURCE_DIR}/include)
@@ -34,6 +34,9 @@ endforeach()
 # library that ships with the platform
 if(WIN32 AND TARGET jhp_mysqli)
     target_link_libraries(jhp_mysqli PRIVATE ws2_32)
+endif()
+if(WIN32 AND TARGET jhp_mail)
+    target_link_libraries(jhp_mail PRIVATE ws2_32)
 endif()
 
 message(STATUS "JHP extensions: ${JHP_EXT_TARGETS}")

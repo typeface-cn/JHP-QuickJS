@@ -105,7 +105,8 @@ jobs:
             "build/bin/ext/jhp_apcu.dll",
             "build/bin/ext/jhp_mbstring.dll",
             "build/bin/ext/jhp_demo.dll",
-            "build/bin/ext/jhp_mysqli.dll")
+            "build/bin/ext/jhp_mysqli.dll",
+            "build/bin/ext/jhp_mail.dll")
           $missing = $need | Where-Object { -not (Test-Path (Join-Path $PWD $_)) }
           if ($missing) { throw ("missing build output: " + ($missing -join ", ")) }
           & (Join-Path $PWD "build/bin/jhp.exe") -v

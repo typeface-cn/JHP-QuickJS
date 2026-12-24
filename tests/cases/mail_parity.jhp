@@ -1,0 +1,26 @@
+<?js
+// JHP twin of tests/mail_parity.php: same arguments, message written by the
+// file transport, printed as-is so tools/mail_smoke.py can diff the two.
+var dir = getenv("JHP_MAIL_DIR");
+if (!dir) { echo "JHP_MAIL_DIR must be set\n"; exit(2); }
+if (!is_dir(dir)) mkdir(dir, 0777);
+ini_set("mail.transport", "file");
+ini_set("mail.save_dir", dir);
+ini_set("mail.from", "jhp@example.test");
+ini_set("mail.auto_mime", "0");
+
+var before = glob(dir + "/*.eml") || [];
+var ok = mail("Bob <bob@example.test>, carol@example.test",
+              "jhp_mail 对拍",
+              "line one\n.line two\nEND",
+              "From: JHP Test <jhp@example.test>\n" +
+              "Cc: dave@example.test\n" +
+              "Bcc: erin@example.test\n" +
+              "X-JHP-Test: parity");
+if (!ok) { echo "mail() failed: " + mail_last_error() + "\n"; exit(1); }
+var after = glob(dir + "/*.eml") || [];
+if (after.length !== before.length + 1) { echo "no .eml written\n"; exit(1); }
+after.sort();
+var msg = file_get_contents(after[after.length - 1]);
+unlink(after[after.length - 1]);
+echo msg.split("\r\n").join("\n");

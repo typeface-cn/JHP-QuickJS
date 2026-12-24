@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.9.22 LANGUAGES C)
+project(jhp VERSION 0.9.23 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
@@ -425,7 +425,8 @@ if(JHP_BUILD_TESTS)
         "extension = jhp_mbstring\n"
         "extension = jhp_apcu\n"
         "extension = jhp_demo\n"
-        "extension = jhp_mysqli\n")
+        "extension = jhp_mysqli\n"
+        "extension = jhp_mail\n")
     add_test(NAME cli_hello COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/hello.jhp)
     set_tests_properties(cli_hello PROPERTIES PASS_REGULAR_EXPRESSION "Hello, JHP")
     add_test(NAME cli_stdlib COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/stdlib.jhp)
@@ -434,6 +435,11 @@ if(JHP_BUILD_TESTS)
     # exported, which is what tools/mysqli_smoke.py sets for a real server
     add_test(NAME cli_mysqli COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/mysqli.jhp)
     set_tests_properties(cli_mysqli PROPERTIES PASS_REGULAR_EXPRESSION "mysqli OK")
+    # mail is tested for real through the file transport: no server, no network,
+    # but the assembled message is written and read back byte for byte
+    add_test(NAME cli_mail COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/mail.jhp)
+    set_tests_properties(cli_mail PROPERTIES PASS_REGULAR_EXPRESSION "mail OK"
+        ENVIRONMENT "JHP_MAIL_TEST=file;JHP_MAIL_DIR=${CMAKE_BINARY_DIR}/mail-out")
     add_test(NAME cli_include COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/include/main.jhp)
     set_tests_properties(cli_include PROPERTIES PASS_REGULAR_EXPRESSION "include OK")
     add_test(NAME cli_exit COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/exit.jhp)

@@ -1,0 +1,132 @@
+<?js
+// jhp_mail smoke test.
+//
+// Without JHP_MAIL_TEST the script only proves the module is loaded and that
+// the API is callable, so the offline suite needs no mail server.
+//
+//   JHP_MAIL_TEST=file  + JHP_MAIL_DIR  -> mail.transport=file, then the .eml
+//                                          is read back and checked (ctest)
+//   JHP_MAIL_TEST=smtp  + JHP_MAIL_HOST/PORT/USER/PASS -> real SMTP dialogue
+//                                          (tools/mail_smoke.py)
+
+function check(cond, what) {
+    if (!cond) {
+        echo "FAIL: " + what + "\n";
+        exit(1);
+    }
+}
+
+check(extension_loaded("mail"), "extension_loaded('mail')");
+check(function_exists("mail"), "function_exists('mail')");
+check(function_exists("mail_last_error"), "function_exists('mail_last_error')");
+
+var mode = getenv("JHP_MAIL_TEST") || "";
+
+if (mode === "file") {
+    var dir = getenv("JHP_MAIL_DIR");
+    check(dir && dir.length > 0, "JHP_MAIL_DIR must be set for the file transport");
+    if (!is_dir(dir))
+        mkdir(dir, 0777);
+
+    ini_set("mail.transport", "file");
+    ini_set("mail.save_dir", dir);
+    ini_set("mail.from", "jhp@example.test");
+    ini_set("mail.auto_mime", "1");
+
+    var before = glob(dir + "/*.eml") || [];
+    var subject = "jhp_mail 测试主题";
+    var body = "first line\n.second line starts with a dot\n中文正文";
+    var sent = mail("Bob <bob@example.test>", subject, body,
+                    "From: JHP Test <jhp@example.test>\n" +
+                    "Cc: carol@example.test\n" +
+                    "Bcc: dave@example.test\n" +
+                    "X-JHP-Test: 1");
+    if (!sent)
+        check(false, "mail() through the file transport: " + mail_last_error());
+
+    var after = glob(dir + "/*.eml") || [];
+    check(after.length === before.length + 1, "one .eml written");
+    after.sort();
+    var path = after[after.length - 1];
+    var eml = file_get_contents(path);
+    check(eml !== false, "the .eml is readable");
+
+    check(eml.indexOf("To: Bob <bob@example.test>") === 0, "To header first, got: " +
+          eml.substring(0, 40));
+    check(eml.indexOf("Subject: " + subject) !== -1, "Subject header");
+    check(eml.indexOf("From: JHP Test <jhp@example.test>") !== -1, "From header kept");
+    check(eml.indexOf("Cc: carol@example.test") !== -1, "Cc header");
+    check(eml.indexOf("Bcc:") === -1, "Bcc header stripped");
+    check(eml.indexOf("X-JHP-Test: 1") !== -1, "custom header kept");
+    check(eml.indexOf("Content-Type: text/plain; charset=UTF-8") !== -1,
+          "auto MIME headers for a non-ASCII body");
+
+    var sep = eml.indexOf("\r\n\r\n");
+    check(sep > 0, "header/body separator");
+    var got = eml.substring(sep + 4);
+    check(got.indexOf("first line") === 0, "body starts right after the blank line");
+    check(got.indexOf(".second line starts with a dot") !== -1, "dot line kept verbatim");
+    check(got.indexOf("中文正文") !== -1, "UTF-8 body");
+    unlink(path);
+
+    // header injection through the subject must be refused, not sent
+    check(mail("bob@example.test", "hi\nBcc: evil@example.test", "x",
+               "From: jhp@example.test") === false, "subject injection refused");
+    check(mail_last_error().indexOf("injection") !== -1, "injection error message: " +
+          mail_last_error());
+
+    // a recipient that is not an address is refused too
+    check(mail("not an address", "s", "b", "From: jhp@example.test") === false,
+          "invalid recipient refused");
+
+    // no sender anywhere is an error, not a silent send
+    ini_set("mail.from", "");
+    check(mail("bob@example.test", "s", "b", "") === false, "missing sender refused");
+    check(mail_last_error().indexOf("mail.from") !== -1 || mail_last_error().length > 0,
+          "missing sender error message");
+
+    echo "mail OK (file transport)\n";
+    exit(0);
+}
+
+if (mode === "smtp") {
+    var host = getenv("JHP_MAIL_HOST") || "127.0.0.1";
+    var port = intval(getenv("JHP_MAIL_PORT") || "2525");
+    var user = getenv("JHP_MAIL_USER") || "";
+    var pass = getenv("JHP_MAIL_PASS") || "";
+    ini_set("mail.transport", "smtp");
+    ini_set("mail.smtp_host", host);
+    ini_set("mail.smtp_port", String(port));
+    ini_set("mail.smtp_user", user);
+    ini_set("mail.smtp_pass", pass);
+    ini_set("mail.helo", "jhp.test");
+
+    if (!mail("Bob <bob@example.test>, carol@example.test",
+              "smtp 测试", "line one\n.line two\nEND",
+              "From: JHP Test <jhp@example.test>\n" +
+              "Cc: dave@example.test\n" +
+              "X-JHP-Test: smtp"))
+        check(false, "mail() over SMTP: " + mail_last_error());
+
+    // AUTH LOGIN is the other mechanism real relays offer
+    ini_set("mail.smtp_auth", "login");
+    if (!mail("bob@example.test", "smtp login", "login body",
+              "From: JHP Test <jhp@example.test>"))
+        check(false, "mail() with mail.smtp_auth=login: " + mail_last_error());
+    ini_set("mail.smtp_auth", "auto");
+
+    if (user !== "") {
+        ini_set("mail.smtp_pass", pass + "-wrong");
+        check(mail("bob@example.test", "s", "b", "From: jhp@example.test") === false,
+              "wrong password rejected");
+        check(mail_last_error().length > 0, "auth error message");
+        ini_set("mail.smtp_pass", pass);
+    }
+
+    echo "mail OK (smtp)\n";
+    exit(0);
+}
+
+echo "mail OK (module loaded, no transport configured)\n";
+exit(0);
+js?>
