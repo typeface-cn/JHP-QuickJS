@@ -1,3 +1,30 @@
+## 0.10.3 — Windows：`rename()` 覆盖目标文件
+
+Windows CI（`windows-x64 (MSVC)`）上 47 个 ctest 里 46 个通过，只有 `cli_sec_session` 失败。
+原因不在测试：`js_rename()` 在 Windows 上直接调用 MSVC 的 `rename()`，而它在**目标已存在**时
+失败（POSIX 的 `rename()` 与 PHP 的 `rename()` 都是原子替换）。会话持久化每次写入都是
+`写临时文件 → rename(tmp, 会话文件)`：Windows 上第一次 `session_write_close()` 成功，
+**此后每一次都失败**——返回 `false`，旧会话文件原样留着，临时文件被删掉。也就是说，Windows 上
+会话数据只能写一次，之后永远不更新，而且不报错。
+
+### 修
+
+- `src/core/jhp_std_fs.c`：`_WIN32` 下 `js_rename()` 改用
+  `MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING)`，与 POSIX/PHP 的覆盖语义对齐；
+  替换目录仍不支持（MoveFileEx 不能做）。POSIX 分支仍是 `rename()`，行为不变。
+  PHP 层的 `rename()` 与会话写入同时受益。
+- `tests/cases/sec_session.jhp`：每条断言带名字，失败时输出
+  `sec_session FAIL: <名字,…>`，不在本机运行的平台（Windows CI）也能从日志直接定位；
+  保留“重写后仍是 0600”的断言，它现在也间接验证了覆盖写入。
+- 版本号 0.10.3（`JHP_VERSION`）。`JHP_API_VERSION`（20261226u）与 `JHP_MODULE_ABI` 未变，
+  扩展无需重编。
+
+### 测试
+
+Linux Release 47/47、ASan/UBSan 47/47。Windows 结果以随后一次 job 日志为准。
+
+---
+
 ## 0.10.2 — 基于 0.10.0-fixed 的修正
 
 基线是 0.10.0 的安全补丁（即 `0.10.0-fixed`）。这一版只做两件事：把 0.10.1 里经复核成立的

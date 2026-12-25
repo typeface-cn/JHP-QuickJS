@@ -1,45 +1,55 @@
 <?js
 /* 0.10.2: a session file is created owner-only from its first byte (J.writeFile
    with mode 0600, then rename), never 0644 by umask, the temp name never
-   collides between concurrent writers, and session ids are validated. */
-var ok = true;
+   collides between concurrent writers, and session ids are validated.
+   0.10.3: each assertion is named, so a failure on a platform we cannot run
+   locally (Windows CI) says which one broke instead of only "FAIL". */
+var ok = true, fails = [];
+function chk(cond, name) {
+    if (!cond) { ok = false; if (fails.length < 8) fails.push(name); }
+}
 
 session_start();
 var id = session_id();
-ok = ok && /^[0-9a-f]{32}$/.test(id);
+chk(/^[0-9a-f]{32}$/.test(id), "id-format");
 $_SESSION['secret'] = 'value-42';
 $_SESSION['n'] = 7;
-ok = ok && session_write_close() === true;
+chk(session_write_close() === true, "write-close-1");
 
 var dir = ini_get('session.save_path');
 var f = (dir.charAt(dir.length - 1) === '/' ? dir : dir + '/') + 'jhp-sess-' + id;
 
-ok = ok && file_exists(f);
-ok = ok && (fileperms(f) & 0777) === 384;            /* 0600 */
+chk(file_exists(f), "file-exists");
+/* _stat64 on Windows reports 0666 for a normal file and 0444 for a read-only
+   one, both of which carry the same 0600 bits here; the assertion is exact on
+   POSIX and still catches a read-only file on Windows */
+chk((fileperms(f) & 0777) === 384, "mode-0600");    /* 0600 */
 var raw = file_get_contents(f);
-ok = ok && raw.indexOf('"secret":"value-42"') >= 0;
+chk(raw.indexOf('"secret":"value-42"') >= 0, "content-1");
 
 /* no temp file is left behind */
 var left = 0, list = scandir(dir);
 for (var i = 0; i < list.length; i++)
     if (String(list[i]).indexOf('.tmp') >= 0) left++;
-ok = ok && left === 0;
+chk(left === 0, "no-tmp-left");
 
 /* a second request with the same cookie id reads the data back */
 $_COOKIE[ini_get('session.name') || 'JHPSESSID'] = id;
 var again = session_start();
-ok = ok && again === true && $_SESSION['secret'] === 'value-42' && $_SESSION['n'] === 7;
+chk(again === true && $_SESSION['secret'] === 'value-42' && $_SESSION['n'] === 7, "resume");
 $_SESSION['secret'] = 'changed';
-session_write_close();
-ok = ok && file_get_contents(f).indexOf('"secret":"changed"') >= 0;
-ok = ok && (fileperms(f) & 0777) === 384;            /* still 0600 after rewrite */
+chk(session_write_close() === true, "write-close-2");
+/* the rewrite goes through rename() over an existing file: on Windows the CRT
+   rename() fails there, so this caught the session never being updated */
+chk(file_get_contents(f).indexOf('"secret":"changed"') >= 0, "content-2");
+chk((fileperms(f) & 0777) === 384, "mode-0600-rewrite");   /* still 0600 */
 
 /* an id that is not 16..64 alphanumerics is refused, not used as a path */
 var threw = false;
 try { session_id('../../etc/passwd'); } catch (e) { threw = e instanceof RangeError; }
-ok = ok && threw;
+chk(threw, "bad-id-throws");
 $_COOKIE[ini_get('session.name') || 'JHPSESSID'] = '../../etc/passwd';
-ok = ok && session_id() !== '../../etc/passwd';
+chk(session_id() !== '../../etc/passwd', "bad-id-not-used");
 
-echo(ok ? "sec_session OK" : "sec_session FAIL");
+echo(ok ? "sec_session OK" : ("sec_session FAIL: " + fails.join(",")));
 ?>

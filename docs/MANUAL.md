@@ -1,6 +1,6 @@
 # JHP 手册
 
-本手册对应 **JHP 0.10.2**。它讲三件事：怎么把 JHP 跑起来、模板里能写什么、以及 PHP 那一套
+本手册对应 **JHP 0.10.3**。它讲三件事：怎么把 JHP 跑起来、模板里能写什么、以及 PHP 那一套
 功能在 JHP 里叫什么名字。
 
 0.10.0 是一条分界线：**JHP 不再翻译 PHP 语法**。块里的代码原样交给 QuickJS，所以模板里写的
@@ -87,7 +87,7 @@ python tools\fetch_deps.py
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release
-tools\package_win.ps1 -Build build\bin\Release    # dist\jhp-0.10.2-win64.zip
+tools\package_win.ps1 -Build build\bin\Release    # dist\jhp-0.10.3-win64.zip
 ```
 
 发布包是“PHP 式拆分”：薄前端 + 共享运行时。

@@ -285,7 +285,18 @@ static JSValue js_rename(JSContext *ctx, JSValueConst this_val, int argc, JSValu
         free(to);
         return JS_EXCEPTION;
     }
+#ifdef _WIN32
+    /* MSVC's rename() fails when the target already exists, while POSIX
+       rename() - and PHP's rename() - replace it.  Session updates depend on
+       that: every session_write_close() renames a fresh temp file over the
+       previous session file, so with plain rename() the write failed on
+       Windows and the on-disk session never changed.  MOVEFILE_REPLACE_EXISTING
+       gives the POSIX semantics for files; replacing a directory is still
+       refused, as MoveFileEx cannot do it. */
+    rc = MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+#else
     rc = rename(from, to);
+#endif
     free(from);
     free(to);
     return rc == 0 ? JS_TRUE : JS_FALSE;
