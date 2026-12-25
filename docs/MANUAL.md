@@ -1,6 +1,6 @@
 # JHP 手册
 
-本手册对应 **JHP 0.10.0**。它讲三件事：怎么把 JHP 跑起来、模板里能写什么、以及 PHP 那一套
+本手册对应 **JHP 0.10.1**。它讲三件事：怎么把 JHP 跑起来、模板里能写什么、以及 PHP 那一套
 功能在 JHP 里叫什么名字。
 
 0.10.0 是一条分界线：**JHP 不再翻译 PHP 语法**。块里的代码原样交给 QuickJS，所以模板里写的
@@ -87,7 +87,7 @@ python tools\fetch_deps.py
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release
-tools\package_win.ps1 -Build build\bin\Release    # dist\jhp-0.10.0-win64.zip
+tools\package_win.ps1 -Build build\bin\Release    # dist\jhp-0.10.1-win64.zip
 ```
 
 发布包是“PHP 式拆分”：薄前端 + 共享运行时。
@@ -265,7 +265,7 @@ include_file_once('lib/db.jhp');          // 同一个解析路径只包含一�
 |---|---|---|
 | `extension_dir` | `ext` | 扩展 DLL/so 目录，相对 cwd，退到 ini 目录 |
 | `include_path` | `.` | `include_file()` 的第二级搜索路径 |
-| `doc_root` | `""` | 文档根；空则用脚本目录 |
+| `doc_root` | `""` | 文档根：CGI/CLI 下写入 `$_SERVER.DOCUMENT_ROOT`，相对脚本路径在 cwd 找不到时的兜底基准；空则只用 cwd |
 | `error_log` | `""` | 错误日志文件；空则写 stderr / SAPI 日志 |
 | `log_errors` | `1` | 是否记日志 |
 | `debug` | `0` | 打开后 `jhpdbg` 与扩展诊断输出更多信息 |
@@ -280,7 +280,7 @@ include_file_once('lib/db.jhp');          // 同一个解析路径只包含一�
 | `output_buffering` | `0` | 非 0 时启动即 `ob_start()` |
 | `expose_jhp` | `1` | 是否允许 `phpinfo()` 式信息（`jhpinfo()`） |
 | `session.name` | `JHPSESSID` | 会话 cookie 名 |
-| `session.save_path` | `""` | 会话文件目录；空则用系统临时目录下的 `jhp-sessions` |
+| `session.save_path` | `""` | 会话文件目录；空则用系统临时目录（`/tmp`、`%TEMP%`），文件名为 `jhp-sess-<id>` |
 | `session.gc_maxlifetime` | `1440` | 秒 |
 | `session.cookie_lifetime` | `0` | 秒；0 = 会话 cookie |
 | `session.auto_start` | `0` | `1` 时每个请求自动 `session_start()` |
@@ -308,7 +308,7 @@ include_file_once('lib/db.jhp');          // 同一个解析路径只包含一�
 ### 5.3 两份示例
 
 `jhp.ini-production`：`display_errors=0`、`log_errors=1`、`apcu.shm_size=32M`、
-`session.save_path=/var/lib/jhp/sessions`。
+`session.save_path=/var/lib/jhp/sessions`（目录要先建好并只给服务账号可写）。
 `jhp.ini-development`：`display_errors=1`、`html_errors=1`、`apcu.shm_size=4M`、`debug=1`。
 
 ---
@@ -413,8 +413,9 @@ var $raw = file_get_contents("php://input");   // 原始 body（也可用 $jhp.r
 var $json = JSON.parse($raw);
 ```
 
-`php://input` 可重复读（body 已在内存里）；`post_max_size` 是硬上限，
-`memory_limit` 管不到这里——它只管 JS 堆。
+`php://input` 可重复读（body 已在内存里）。`post_max_size`（默认 `64M`）是硬上限，
+CGI / FastCGI / Apache 三种 SAPI 都会在执行模板之前卡住超限请求（CGI 先看
+`Content-Length`，FastCGI/Apache 边读边计数），超了回 `413`，模板不会跑；`memory_limit` 管不到这里——它只管 JS 堆。
 
 ### 7.4 输出缓冲
 
@@ -503,8 +504,13 @@ session_regenerate_id(true);
 session_destroy();
 ```
 
-- 存储是文件（`session.save_path`，默认系统临时目录下的 `jhp-sessions`），权限 0600；
-- 写入走“临时文件 + rename”，并发读不会读到半个文件；
+- 存储是文件：`session.save_path`，为空时直接用系统临时目录（`/tmp`、`%TEMP%`），
+  文件名 `jhp-sess-<id>`；
+- 权限 0600 **从创建那一刻就是**：写入先落地 `jhp-sess-<id>.<12 位随机 hex>.tmp`，
+  该文件用 `0600` 打开（`J.writeFile(..., 0600)` / `open(..., 0600)`），再 `rename()` 覆盖正式文件，
+  rename 不改 mode，所以正式文件也是 0600，没有“先 0644 再 chmod”的窗口；
+- 临时名带 12 位 CSPRNG hex，同一 worker 池里多个线程同时写同一会话也不会撞名；
+- 并发读不会读到半个文件（要么旧文件，要么新文件）；
 - cookie 名 `session.name`（默认 `JHPSESSID`），`session.cookie_lifetime=0` 是会话 cookie；
 - `session.auto_start=1` 时每个请求自动开；
 - 请求结束（或 `exit()`）时自动写回并释放；
@@ -607,7 +613,10 @@ throw { code: 404, msg: "not found" };  // 抛非 Error 也行
 - `max_execution_time` 到点后 QuickJS 的中断处理器抛 `Execution time exceeded`，
   这是**可捕获**的（`try { … } catch (e) {}` 能把请求收尾干净）；
 - `memory_limit` 到点后 QuickJS 的分配器返回 NULL，抛 `out of memory`，同样可捕获；
-- 这两项只管 JS 堆。请求体上限是 `post_max_size`，解压输出上限是 `zlib.max_output_size`。
+- 这两项只管 JS 堆，而且只算 QuickJS 自己的分配。C 侧缓冲区各有各的上限：
+  请求体与上传 `post_max_size`（默认 `64M`，超了 `413`）、HTTP 客户端响应体
+  `http.max_response_size`（默认 `32M`）、解压输出 `zlib.max_output_size`（默认 `64M`，
+  压缩炸弹的出口在这里被截断并报错）。
 
 ---
 
@@ -750,7 +759,84 @@ Windows 的 FPM 与 Apache 必须用 `jhp8ts`（线程安全版）。
 
 ---
 
-## 17. 附录：全局函数索引
+## 17. 安全默认值
+
+0.10.1 起，几处“看起来能用、实际不能当锁”的实现换成了真正的做法。它们都在默认配置下生效，不需要额外开关。
+
+### 17.1 口令：`password_hash()` 是 PBKDF2，不是一次 SHA-256
+
+```js
+var h = password_hash(pw);                       // 默认 cost 17（2^17 = 131072 轮）
+var h = password_hash(pw, PASSWORD_DEFAULT);     // 同上
+var h = password_hash(pw, PASSWORD_JHP, { cost: 12 });
+var ok = password_verify(pw, h);                 // true / false
+```
+
+- 算法：PBKDF2-HMAC-SHA256，循环在 C 里（`J.pbkdf2Sha256`），不占 JS 时间片；
+- 存储格式：`$jhp2$<cost>$<32 位 hex 盐>$<64 位 hex 派生键>`，盐每次随机 16 字节；
+- `cost` 是 2 的指数，clamp 在 4..22，默认 `17`（约 120ms 一次，按机器实测调，宁可慢一点也别为了让测试快而降到 4）；
+- `password_verify()` 用**存储里的 cost** 重算，再用 `hash_equals()` 恒定时间比较，
+  所以旧哈希不会因为改了默认 cost 而失效；
+- `password_needs_rehash(h, algo, {cost: n})` 比较 cost；`$jhp$` 旧格式与无法解析的串一律返回 `true`；
+- `password_get_info()` 返回 `{ algo: 1, algoName: 'jhp-pbkdf2-sha256', options: { cost } }`；
+- `algo` 只认 `1`/`2`（即 `PASSWORD_DEFAULT`/`PASSWORD_JHP`）或字符串 `'jhp-pbkdf2-sha256'`，
+  其它（`PASSWORD_BCRYPT`、`argon2id`、`"bcrypt"`）**返回 `false`**，不会悄悄降级成别的算法。
+
+JHP 没有 bcrypt/Argon2 的实现，这是有意的取舍：PBKDF2-HMAC-SHA256 用同一套哈希原语就能做对，
+而自己写一个 bcrypt 更容易写错。
+
+### 17.2 随机：`random_int()`/`random_bytes()` 只用操作系统的 CSPRNG
+
+- 取随机数走 `/dev/urandom`（Linux/macOS）或 `BCryptGenRandom`（Windows），
+  **失败就抛错，不回退 `rand()`/`Math.random()`**——回退过的随机数等于没有随机；
+- `random_int(min, max)` 用拒绝采样消除取模偏差；闭区间，参数非法抛 `Error`；
+  宽度上限 2^53（JS 数字能精确表示整数的边界），超了抛 `Error` 而不是死循环；
+- `random_bytes(n)` 返回 **`Uint8Array`**，不是字符串。原因：JHP 的字符串是 UTF-8 文本，
+  0x80–0xFF 会被编码成多字节或替换成 U+FFFD，`strlen()` 就不再是 n。要文本请自己转：
+
+```js
+var b = random_bytes(16);        // Uint8Array(16)
+bin2hex(b)                       // 32 个 hex 字符
+strlen(b)                        // 16（typed array 按字节数算）
+btoa(String.fromCharCode(...b))  // 需要 base64 时
+```
+
+`n` 没有 256 字节上限（实现上限 1 MiB），`n <= 0` 抛 `Error`。
+
+### 17.3 响应头：一行就是一行
+
+`header()` 的 `name` 必须是 token，`value` 里不许有 CR/LF/其它控制字符。
+违反时 `header()` 返回 `false` 并 `trigger_error(..., E_WARNING)`，
+C 层的 SAPI 再兜一遍（同名头覆盖的分支也校验，不只是新增分支）。
+所以 `header("X: a\r\nSet-Cookie: evil=1")` 不会多出一个响应头。
+
+### 17.4 HTTP 客户端：头可以给对象，给字符串就要自己保证格式
+
+```js
+// 推荐：对象形式，名字/值由运行时校验并拼装，非法直接 TypeError
+var r = __jhp.httpFetch("http://api/x", "GET", { "Accept": "application/json" }, "", 3000);
+
+// 也可以给已经拼好的头块，但会逐行校验：非头行、空行、obs-fold（以空格续行）、裸 LF 一律拒绝
+var r = __jhp.httpFetch("http://api/x", "GET", "Accept: application/json\r\n", "", 3000);
+```
+
+- 头块不合法 → 返回 `false`，一个字节都不发；
+- `method` 里带空格/CR/LF（例如 `"GET / HTTP/1.1"`）同样拒绝，否则能改写请求行；
+- `Host:` 在非 80 端口会自动带 `:port`。
+
+### 17.5 会话文件
+
+见 §9：0600 从创建起生效，临时名带 12 位 CSPRNG hex，rename 落位。
+
+### 17.6 构建可复现
+
+`tools/fetch_quickjs.py` 默认只下载钉住的版本并校验 SHA-256
+（`PINNED_SHA256` 或 `-DJHP_QUICKJS_SHA256=...`）；没有钉住时只警告不失败，
+这就是“想跟上游 latest 就用 `-DJHP_QUICKJS_VERSION=latest`，想要可复现就用默认”。
+
+---
+
+## 18. 附录：全局函数索引
 
 见 `docs/FUNCTIONS.md`（按字母序的 410 个全局函数与 54 条 JS 内建对照），或用
 `jhp -r 'Object.keys(globalThis).filter(k => typeof globalThis[k] === "function").sort().join("\n")'`

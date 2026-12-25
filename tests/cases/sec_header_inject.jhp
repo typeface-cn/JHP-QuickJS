@@ -1,0 +1,6 @@
+<?js
+/* 0.10.1: a header set twice used to be copied verbatim on the overwrite path,
+   so a CR/LF in the second value injected an extra response header. */
+header("X-Test: ok");
+header("X-Test: a\r\nSet-Cookie: evil=1");
+echo("body\n");

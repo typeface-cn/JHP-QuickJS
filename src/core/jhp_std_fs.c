@@ -101,7 +101,13 @@ static JSValue js_write_file(JSContext *ctx, JSValueConst this_val, int argc, JS
         free(path);
         return JS_EXCEPTION;
     }
-    rc = jhp_write_file(path, data, len);
+    if (argc >= 3 && JS_IsNumber(argv[2])) {
+        int32_t mode = 0;
+        JS_ToInt32(ctx, &mode, argv[2]);
+        rc = jhp_write_file_mode(path, data, len, (int)mode);
+    } else {
+        rc = jhp_write_file(path, data, len);
+    }
     JS_FreeCString(ctx, data);
     free(path);
     return JS_NewInt64(ctx, rc == 0 ? (int64_t)len : -1);
@@ -439,7 +445,12 @@ static JSValue js_tempnam(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     for (i = 0; i < 16 && fd < 0; i++) {
         char suffix[17];
         int k;
-        jhp_random_bytes(rnd, sizeof(rnd));
+        if (jhp_random_bytes(rnd, sizeof(rnd)) != 0) {
+            free(dir);
+            free(prefix);
+            JS_ThrowInternalError(ctx, "jhp: no OS random source available");
+            return JS_EXCEPTION;
+        }
         for (k = 0; k < (int)sizeof(rnd); k++)
             snprintf(suffix + k * 2, 3, "%02x", rnd[k]);
         snprintf(name, sizeof(name), "%s%sjhp%s%s.tmp", tdir,
@@ -722,7 +733,7 @@ int jhp_install_fs(JSContext *ctx, jhp_request *r)
 
 #define FS_FN(name, fn, argc) JS_SetPropertyStr(ctx, o, name, JS_NewCFunction(ctx, fn, name, argc))
     FS_FN("readFile", js_read_file, 1);
-    FS_FN("writeFile", js_write_file, 2);
+    FS_FN("writeFile", js_write_file, 3);
     FS_FN("appendFile", js_append_file, 2);
     FS_FN("exists", js_exists, 1);
     FS_FN("isDir", js_is_dir, 1);

@@ -17,19 +17,19 @@
 | 语言 | JavaScript（QuickJS） | 块内代码零改写 |
 | 标准函数库 | 410 个全局函数 + 54 条 JS 内建对照 | 覆盖 PHP 手册条目 428/428，见 `docs/FUNCTIONS.md` |
 | 超全局 | `$_SERVER` `$_GET` `$_POST` `$_FILES` `$_COOKIE` `$_SESSION` `$_ENV` `$_REQUEST` | 都是普通对象 |
-| 会话 | 文件存储，`session_start()` 家族 | 0600、临时文件 + rename |
+| 会话 | 文件存储，`session_start()` 家族 | 文件以 0600 创建，随机临时名 + rename |
 | 共享缓存 | APCu（标量、跨进程） | 段大小 `apcu.shm_size` |
 | 上传 | multipart 解析、`$_FILES`、`move_uploaded_file()` | 请求体上限 `post_max_size` |
 | 输出缓冲 | `ob_*`、`flush()` | 栈式 |
 | 压缩 | `gzcompress`/`gzuncompress`/`gzencode`/`gzdecode`/`gzinflate`/`gzdeflate` | deflate 自带，输出上限 `zlib.max_output_size` |
 | 正则 | `preg_match`/`preg_match_all`/`preg_replace`/`preg_split`/`preg_grep`/`preg_quote` | PCRE 风格分隔符 |
-| 哈希 | `md5`/`sha1`/`sha256`/`sha512`/`hash`/`hash_hmac`/`password_hash`/`password_verify`/`crc32` | 自带实现 |
+| 哈希 | `md5`/`sha1`/`sha256`/`sha512`/`hash`/`hash_hmac`/`password_hash`/`password_verify`/`crc32` | 自带实现；口令用 PBKDF2-HMAC-SHA256 |
 | 数据库 | `mysqli_*`（30 个函数，无预处理语句） | 独立扩展 |
 | 邮件 | `mail()`（mail/smtp/file 三种传输，无 TLS） | 独立扩展 |
 | 多字节 | `mb_*`（12 个函数，UTF-8/ASCII/latin1/cp1252） | 纯 JS + C 的 UTF-8 处理 |
 | 日期时间 | `date`/`strtotime`/`mktime`/`getdate`/`DateTime` 风格函数 | 自带时区表，只看 `date.timezone` |
 | 进程 | `exec`/`shell_exec`/`system`/`proc_open`/`proc_close` | 与宿主权限一致 |
-| 网络 | `fsockopen`/`get_headers`/`gethostbyname`/`checkdnsrr`/`file_get_contents('http://…')` | 响应体上限 `http.max_response_size` |
+| 网络 | `fsockopen`/`get_headers`/`gethostbyname`/`checkdnsrr`/`file_get_contents('http://…')`/`__jhp.httpFetch` | 响应体上限 `http.max_response_size`；请求头逐个校验 |
 | SAPI | CLI / CGI / FastCGI / Apache 模块 / 嵌入 | 见手册 §3 |
 | 扩展 | `jhp_module` ABI（DLL/so，可选加载） | ABI 不匹配拒绝加载 |
 | 嵌入 | `libjhp`（`jhp_engine_new/exec/free`） | 进程内、不走 FastCGI |
@@ -176,13 +176,30 @@ str_replace("a", "b", "banana", $c);   // 已删除，仅作历史示例
 ### 3.8 会话
 
 `session_start()` 之后 `$_SESSION` 才是持久的；`session_save_path()` 不提供，改 ini。
+`session.save_path` 为空时直接用系统临时目录（`/tmp`、`%TEMP%`），文件名 `jhp-sess-<id>`。
+文件以 0600 创建（先写 `<file>.<12 位随机 hex>.tmp` 再 rename），不经过 0644 的中间态。
 `session_regenerate_id(true)` 会删旧文件。
 
 ### 3.9 APCu
 
 只存标量；数组/对象 `apcu_store()` 返回 `false`（不静默转换）。值为 ≤1008 字节、键 ≤63 字节。
 
-### 3.10 文件与进程
+### 3.10 随机数与口令
+
+- `random_int($min, $max)` 与 PHP 一样是闭区间、参数非法抛 `Error`，但宽度上限是 2^53
+  （超出抛 `Error`，不静默取一个偏移过的值）；熵源只有操作系统 CSPRNG，失败即抛 `InternalError`；
+- `random_bytes($n)` **返回 `Uint8Array`，不是二进制字符串**。PHP 的字符串是字节数组，
+  JHP 的字符串是 UTF-8 文本，把任意字节塞进去会被重新编码（`strlen()` 也就不是 n 了）。
+  要十六进制用 `bin2hex(random_bytes(16))`，要 base64 用
+  `btoa(String.fromCharCode(...random_bytes(n)))`；`strlen()`/`bin2hex()` 直接吃 typed array；
+- `password_hash($pw, $algo, ['cost' => n])` 生成 `$jhp2$<cost>$<盐>$<派生键>`（PBKDF2-HMAC-SHA256，
+  cost 是 2 的指数，默认 17，范围 4..22）。`$algo` 只认 `PASSWORD_DEFAULT`/`PASSWORD_JHP`/`'jhp-pbkdf2-sha256'`，
+  `PASSWORD_BCRYPT`、`argon2id` 之类**返回 `false`**——这里没有 bcrypt/Argon2 实现，不会假装有；
+- `password_verify()` 用哈希串里记录的 cost 重算，所以换默认 cost 不会让旧口令失效；
+  `password_needs_rehash()` 用于判断是否该按新 cost 重算；
+- `password_get_info()` 的 `algo` 恒为 `1`，`algoName` 为 `'jhp-pbkdf2-sha256'`，`options.cost` 是实际的 cost。
+
+### 3.11 文件与进程
 
 - 文件函数按 UTF-8 路径工作，Windows 上走宽字符 API；
 - `flock()` 恒 `false`；

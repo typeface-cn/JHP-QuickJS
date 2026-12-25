@@ -426,6 +426,152 @@ static int dechunk(char *body, size_t len, size_t *outlen)
     return 0;
 }
 
+/* Anything spliced into the request line or the header block must be free of
+   CR/LF: a caller-supplied header value with "\r\n" would otherwise append a
+   header of its own (request smuggling / header injection on the client side). */
+static int wire_text_ok(const char *s)
+{
+    if (!s)
+        return 1;
+    for (; *s; s++) {
+        if (*s == '\r' || *s == '\n')
+            return 0;
+    }
+    return 1;
+}
+
+/* A header name is an RFC 7230 token. */
+static int header_name_ok(const char *s)
+{
+    if (!s || !*s)
+        return 0;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9'))
+            continue;
+        if (strchr("!#$%&'*+-.^_`|~", c))
+            continue;
+        return 0;
+    }
+    return 1;
+}
+
+/* A header value: visible ASCII plus obs-text, no CR/LF, no other controls. */
+static int header_value_n_ok(const char *s, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\r' || c == '\n' || c == 0)
+            return 0;
+        if (c < 0x20 && c != '\t')
+            return 0;
+        if (c == 0x7f)
+            return 0;
+    }
+    return 1;
+}
+
+static int header_value_ok(const char *s)
+{
+    return header_value_n_ok(s, s ? strlen(s) : 0);
+}
+
+/* Validate a raw header block: "Name: value" lines separated by CRLF, an
+   optional trailing CRLF, no continuation lines.  A lone CR or LF inside a
+   value, or a line that is not a header, is refused. */
+static int header_block_ok(const char *s)
+{
+    const char *p = s;
+
+    if (!s || !*s)
+        return 1;
+    while (*p) {
+        const char *eol = strstr(p, "\r\n");
+        const char *colon;
+        size_t nlen;
+        char name[128];
+
+        if (p[0] == '\r' || p[0] == '\n' || p[0] == ' ' || p[0] == '\t')
+            return 0;                    /* empty line or obs-fold */
+        colon = strchr(p, ':');
+        if (!colon || (eol && colon > eol))
+            return 0;
+        nlen = (size_t)(colon - p);
+        if (nlen >= sizeof(name))
+            return 0;
+        memcpy(name, p, nlen);
+        name[nlen] = '\0';
+        if (!header_name_ok(name))
+            return 0;
+        {
+            const char *vend = eol ? eol : p + strlen(p);
+            if (!header_value_n_ok(colon + 1, (size_t)(vend - (colon + 1))))
+                return 0;
+        }
+        if (!eol)
+            return 1;                    /* last line without CRLF */
+        p = eol + 2;
+    }
+    return 1;
+}
+
+/* Build a header block from { "Name": "value", ... } (or [[name, value], ...]).
+   This is the safe entry point: the value never gets to contain a line break,
+   so nothing can be smuggled in even when the value comes from user input. */
+static char *build_headers_from_js(JSContext *ctx, JSValueConst obj)
+{
+    JSPropertyEnum *tab = NULL;
+    uint32_t len = 0, i;
+    jhp_buf buf;
+    char *out = NULL;
+
+    memset(&buf, 0, sizeof(buf));
+    if (JS_GetOwnPropertyNames(ctx, &tab, &len, obj, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0)
+        return NULL;
+    for (i = 0; i < len; i++) {
+        JSValue v;
+        const char *name = JS_AtomToCString(ctx, tab[i].atom);
+        const char *val = NULL;
+        char line[1024];
+        int n;
+
+        v = JS_GetProperty(ctx, obj, tab[i].atom);
+        if (JS_IsString(v))
+            val = JS_ToCString(ctx, v);
+        else if (JS_IsNumber(v))
+            val = JS_ToCString(ctx, v);
+        JS_FreeValue(ctx, v);
+        if (!name || !header_name_ok(name) || !header_value_ok(val)) {
+            if (name)
+                JS_FreeCString(ctx, name);
+            if (val)
+                JS_FreeCString(ctx, val);
+            goto fail;
+        }
+        n = snprintf(line, sizeof(line), "%s: %s\r\n", name, val ? val : "");
+        if (name)
+            JS_FreeCString(ctx, name);
+        if (val)
+            JS_FreeCString(ctx, val);
+        if (n <= 0 || (size_t)n >= sizeof(line))
+            goto fail;
+        if (jhp_buf_append(&buf, line, (size_t)n) != 0)
+            goto fail;
+    }
+    out = (char *)malloc(buf.len + 1);
+    if (!out)
+        goto fail;
+    if (buf.len)
+        memcpy(out, buf.data, buf.len);
+    out[buf.len] = '\0';
+fail:
+    jhp_buf_free(&buf);
+    JS_FreePropertyEnum(ctx, tab, len);
+    return out;
+}
+
 /* one request/response round; returns 0 on success */
 static int http_once(const char *host, int port, const char *path, const char *method,
                      const char *extra_headers, const char *body, int timeout_ms,
@@ -439,6 +585,9 @@ static int http_once(const char *host, int port, const char *path, const char *m
     char *hdr_end, *line_end, *body_start;
     size_t hdr_len;
 
+    if (!wire_text_ok(host) || !wire_text_ok(path) || !wire_text_ok(method) ||
+        !header_block_ok(extra_headers) || !header_name_ok(method))
+        return -1;
     s = tcp_connect(host, port, timeout_ms);
     if (s == JSOCK_BAD)
         return -1;
@@ -457,13 +606,22 @@ static int http_once(const char *host, int port, const char *path, const char *m
             fclose(f);
             return -1;
         }
-        n = snprintf(req, cap,
-                     "%s %s HTTP/1.1\r\n"
-                     "Host: %s\r\n"
-                     "User-Agent: JHP/1.0\r\n"
-                     "Accept: */*\r\n"
-                     "Connection: close\r\n",
-                     method, path, host);
+        if (port == 80)
+            n = snprintf(req, cap,
+                         "%s %s HTTP/1.1\r\n"
+                         "Host: %s\r\n"
+                         "User-Agent: JHP/1.0\r\n"
+                         "Accept: */*\r\n"
+                         "Connection: close\r\n",
+                         method, path, host);
+        else
+            n = snprintf(req, cap,
+                         "%s %s HTTP/1.1\r\n"
+                         "Host: %s:%d\r\n"
+                         "User-Agent: JHP/1.0\r\n"
+                         "Accept: */*\r\n"
+                         "Connection: close\r\n",
+                         method, path, host, port);
         if (body)
             n += snprintf(req + n, cap - (size_t)n, "Content-Length: %zu\r\n", strlen(body));
         if (extra_headers)
@@ -621,6 +779,11 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
     char *url_owned = NULL;
     char *host = NULL, *path = NULL;
     int port = 80, timeout = 10000, hop;
+    /* method is either the literal "GET" or a JS-owned cstring; comparing a
+       pointer against a string literal picks up -Waddress and relies on
+       unspecified behaviour, so track ownership explicitly */
+    int method_owned = 0;
+    char *extra_owned = NULL;
     http_response resp;
     JSValue obj, arr, val;
 
@@ -631,28 +794,55 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
     url = arg_str(ctx, argv[0], NULL);
     if (!url)
         return JS_EXCEPTION;
-    if (argc >= 2 && JS_IsString(argv[1]))
+    if (argc >= 2 && JS_IsString(argv[1])) {
         method = JS_ToCString(ctx, argv[1]);
-    if (argc >= 3 && JS_IsString(argv[2]))
+        method_owned = method != NULL;
+    }
+    if (argc >= 3 && JS_IsString(argv[2])) {
         extra = JS_ToCString(ctx, argv[2]);
+    } else if (argc >= 3 && JS_IsObject(argv[2]) && !JS_IsNull(argv[2])) {
+        /* {"Accept-Language": "zh-CN"} - values are checked here, so user data
+           cannot introduce a second header line */
+        char *built = build_headers_from_js(ctx, argv[2]);
+        if (!built) {
+            http_url_release(ctx, &url, &url_owned);
+            if (method_owned) JS_FreeCString(ctx, method);
+            JS_ThrowTypeError(ctx, "http: header names must be tokens and values "
+                                   "must not contain CR/LF");
+            return JS_EXCEPTION;
+        }
+        /* the block is ours: keep it in extra_owned, not a JS cstring */
+        extra_owned = built;
+        extra = extra_owned;
+    }
     if (argc >= 4 && JS_IsString(argv[3]))
         body = JS_ToCString(ctx, argv[3]);
+    if ((method_owned && !method) || (argc >= 3 && JS_IsString(argv[2]) && !extra) ||
+        (argc >= 4 && JS_IsString(argv[3]) && !body)) {
+        if (method_owned) JS_FreeCString(ctx, method);
+        if (extra) JS_FreeCString(ctx, extra);
+        if (body) JS_FreeCString(ctx, body);
+        http_url_release(ctx, &url, &url_owned);
+        return JS_EXCEPTION;
+    }
     if (argc >= 5 && JS_IsNumber(argv[4]))
         JS_ToInt32(ctx, &timeout, argv[4]);
 
     for (hop = 0; hop < 5; hop++) {
         if (parse_http_url(url, &host, &port, &path) != 0) {
             http_url_release(ctx, &url, &url_owned);
-            if (method != "GET") JS_FreeCString(ctx, method);
-            if (extra) JS_FreeCString(ctx, extra);
+            if (method_owned) JS_FreeCString(ctx, method);
+            if (extra && !extra_owned) JS_FreeCString(ctx, extra);
+            free(extra_owned);
             if (body) JS_FreeCString(ctx, body);
             return JS_FALSE;        /* https or unsupported scheme */
         }
         if (http_once(host, port, path, method, extra, body, timeout, &resp) != 0) {
             free(host); free(path);
             http_url_release(ctx, &url, &url_owned);
-            if (method != "GET") JS_FreeCString(ctx, method);
-            if (extra) JS_FreeCString(ctx, extra);
+            if (method_owned) JS_FreeCString(ctx, method);
+            if (extra && !extra_owned) JS_FreeCString(ctx, extra);
+            free(extra_owned);
             if (body) JS_FreeCString(ctx, body);
             return JS_FALSE;
         }
@@ -696,14 +886,17 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
                     free(next);
                     next = abs;
                 }
-                if (method != "GET")
+                if (method_owned) {
                     JS_FreeCString(ctx, method);
+                    method_owned = 0;
+                }
                 /* release whatever we were holding (rewritten above into the
                    matching release call), then take ownership of the target */
                 http_url_release(ctx, &url, &url_owned);
                 url_owned = next;
                 url = next;
                 method = "GET";
+                method_owned = 0;
                 continue;
             }
         }
@@ -711,8 +904,9 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
     }
     if (!resp.status && !resp.body) {
         http_url_release(ctx, &url, &url_owned);
-        if (method != "GET") JS_FreeCString(ctx, method);
-        if (extra) JS_FreeCString(ctx, extra);
+        if (method_owned) JS_FreeCString(ctx, method);
+        if (extra && !extra_owned) JS_FreeCString(ctx, extra);
+        free(extra_owned);
         if (body) JS_FreeCString(ctx, body);
         return JS_FALSE;
     }
@@ -734,8 +928,9 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JS
     JS_SetPropertyStr(ctx, obj, "body", val);
     http_response_free(&resp);
     http_url_release(ctx, &url, &url_owned);
-    if (method != "GET") JS_FreeCString(ctx, method);
-    if (extra) JS_FreeCString(ctx, extra);
+    if (method_owned) JS_FreeCString(ctx, method);
+    if (extra && !extra_owned) JS_FreeCString(ctx, extra);
+    free(extra_owned);
     if (body) JS_FreeCString(ctx, body);
     return obj;
 }

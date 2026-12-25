@@ -170,6 +170,8 @@
     /* ------------------------------------------------------------------ */
     function strlen(s) {
         if (s === null || s === undefined) return 0;
+        /* a Uint8Array is already bytes (random_bytes() hands one back) */
+        if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(s)) return s.length;
         return J.byteLength ? J.byteLength(String(s)) : String(s).length;
     }
     function substr(s, start, len) {
@@ -310,6 +312,10 @@
     function nl2br_ok() { return true; }
     /* UTF-8 byte view of a string: PHP's byte-oriented helpers need it. */
     function _u8bytes(s) {
+        /* a typed array already holds bytes: bin2hex(random_bytes(n)) must see
+           exactly n of them, not a UTF-8 re-encoding of them */
+        if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(s))
+            return Array.prototype.slice.call(s);
         var out = [], str = String(s), i = 0;
         while (i < str.length) {
             var c = str.charCodeAt(i++);
@@ -1422,6 +1428,14 @@
         }
         var name = s.substring(0, i).trim();
         var value = s.substring(i + 1).trim();
+        /* a CR or LF would end this header and start another one: PHP warns
+           and drops it, and so does JHP (the C guard is the last line of
+           defence for values built elsewhere) */
+        if (/[\r\n]/.test(name) || /[\r\n]/.test(value)) {
+            trigger_error('header(): header may not contain more than a single header, ' +
+                          'new line detected', 2);
+            return false;
+        }
         /* PHP turns a bare Location: into a 302 */
         if (name.toLowerCase() === 'location' && !G.__jhp_status) {
             J.status(302);
@@ -1519,13 +1533,28 @@
         if (id !== undefined) { sessId = String(id); return sessId; }
         return sessId || '';
     }
+    /* Write through a temp file and rename it into place, so a concurrent
+       worker never reads half a session.  The temp name carries 12 hex chars
+       of CSPRNG (a pid alone collides between threads of one FPM worker pool),
+       and J.writeFile(..., 0600) creates it owner-only: the mode is right from
+       the first byte, and rename() keeps it, so the final file is 0600 too. */
+    function _sessionWrite(id) {
+        var f = sessionFile(id);
+        var tmp = f + '.' + J.randomHex(6) + '.tmp';
+        var n = J.writeFile(tmp, JSON.stringify(sessData), 384);
+        if (typeof n === 'number' && n < 0) {
+            try { J.unlink(tmp); } catch (e) { }
+            return false;
+        }
+        if (!J.rename(tmp, f)) {
+            try { J.unlink(tmp); } catch (e) { }
+            return false;
+        }
+        return true;
+    }
     function session_write_close() {
         if (!sessData || !sessId) return true;
-        try {
-            J.writeFile(sessionFile(sessId), JSON.stringify(sessData));
-            /* a session file is private data: fopen() would leave it 0644 */
-            if (J.chmod) J.chmod(sessionFile(sessId), 384);   /* 0600 */
-        } catch (e) { }
+        try { _sessionWrite(sessId); } catch (e) { }
         sessDirty = false;
         return true;
     }
@@ -1606,31 +1635,106 @@
         if (algo === 'sha256') return J.hmacSha256(String(key), String(data));
         return false;
     }
-    function random_int(min, max) {
-        min = Math.ceil(min); max = Math.floor(max);
-        return Math.floor(Math.random() * (max - min + 1)) + min;
+    /* ---- CSPRNG ----------------------------------------------------
+       Both of these are security primitives in PHP, so Math.random() is not
+       good enough: every byte comes from the OS (J.randomBytes) and the
+       uint32 -> range step is rejection sampling, i.e. unbiased. */
+    var _PWD_DEFAULT_COST = 17;              /* 2^17 = 131072 PBKDF2 rounds */
+    var _PWD_MIN_COST = 4, _PWD_MAX_COST = 22;
+
+    function _rand32() {
+        var b = J.randomBytes(4);
+        return ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
     }
+    function random_int(min, max) {
+        min = Math.ceil(Number(min));
+        max = Math.floor(Number(max));
+        if (isNaN(min) || isNaN(max) || max < min)
+            throw new Error('random_int(): Argument #2 ($max) must be greater than or equal to argument #1 ($min)');
+        var span = max - min + 1;
+        /* 53 bits is the widest exact integer a JS number holds; beyond that
+           the rejection limit degenerates to 0 and the loop never ends */
+        if (span <= 0 || span > 9007199254740992)
+            throw new Error('random_int(): range is too wide');
+        if (span === 1) return min;
+        if (span <= 4294967296) {
+            /* reject the tail that would bias the modulo */
+            var limit = Math.floor(4294967296 / span) * span;
+            for (;;) {
+                var v = _rand32();
+                if (v < limit) return min + (v % span);
+            }
+        }
+        var limit53 = Math.floor(9007199254740992 / span) * span;
+        for (;;) {
+            var hi = _rand32() >>> 11;                 /* 21 bits */
+            var v53 = hi * 4294967296 + _rand32();     /* 53 bits, exact */
+            if (v53 < limit53) return min + (v53 % span);
+        }
+    }
+    /* random_bytes(n) -> Uint8Array of n raw bytes.
+       PHP returns a binary string; a JHP string is UTF-8 text, so returning
+       "the bytes as a string" would turn 0x80..0xff into 2-3 bytes and leave
+       strlen() lying about the length.  A typed array is the JS-native way to
+       hold binary, so that is what comes back:
+           bin2hex(random_bytes(16))     -> 32 hex chars
+           strlen(random_bytes(16))      -> 16
+       Anything that needs text should go through bin2hex() (or a base64 of the
+       hex) rather than String(bytes). */
     function random_bytes(n) {
-        var hex = J.randomHex(n);            /* n random bytes -> 2n hex chars */
-        return hex2bin(hex.substring(0, n * 2));
+        n = Math.floor(Number(n));
+        if (!(n > 0))
+            throw new Error('random_bytes(): Argument #1 ($length) must be greater than 0');
+        return J.randomBytes(n);
     }
     function uniqid(prefix, moreEntropy) {
         var s = (prefix || '') + Date.now().toString(16);
         if (moreEntropy) s += J.randomHex(4);
         return s;
     }
+    /* password_hash(): PBKDF2-HMAC-SHA256, random 16-byte salt, cost doubling.
+       A single salted SHA-256 (what this used to do) is a fast hash - an
+       offline attacker tries billions of candidates per second.  The output
+       records algorithm, cost and salt so password_verify() can replay it:
+           $jhp2$<cost>$<salt-hex>$<dk-hex>
+       iterations = 2^cost (default 17 -> 131072, ~100ms here), clamp 4..22. */
+    function _pwd_parse(h) {
+        var parts = String(h).split('$');
+        if (parts.length < 5 || parts[0] !== '' || parts[1] !== 'jhp2') return null;
+        var cost = Number(parts[2]);
+        if (!(cost >= _PWD_MIN_COST && cost <= _PWD_MAX_COST)) return null;
+        if (!/^[0-9a-f]{32}$/.test(parts[3]) || !/^[0-9a-f]{64}$/.test(parts[4])) return null;
+        return { cost: cost, salt: parts[3], dk: parts[4] };
+    }
+    /* the only algorithm this runtime has: PASSWORD_DEFAULT / PASSWORD_JHP,
+       or its name, so a template can spell out what it asks for */
+    function _pwd_algo_ok(algo) {
+        if (algo === undefined || algo === null) return true;
+        if (algo === 1 || algo === 2) return true;
+        return String(algo).toLowerCase() === 'jhp-pbkdf2-sha256';
+    }
     function password_hash(pw, algo, opts) {
-        var cost = (opts && opts.cost) || 10000;
-        var salt = J.randomHex(8);
-        var h = J.sha256(String(pw) + salt);
-        return '$jhp$' + cost + '$' + salt + '$' + h;
+        /* anything else is refused outright instead of silently producing a
+           hash of another kind (bcrypt, argon2i, ... do not exist here) */
+        if (!_pwd_algo_ok(algo)) return false;
+        var cost = (_PWD_DEFAULT_COST);
+        if (opts && opts.cost !== undefined && opts.cost !== null) {
+            cost = Number(opts.cost);
+            if (!(cost >= _PWD_MIN_COST && cost <= _PWD_MAX_COST)) return false;
+            cost = Math.floor(cost);
+        }
+        var salt = J.randomHex(16);
+        var dk = J.pbkdf2Sha256(String(pw), salt, Math.pow(2, cost), 32);
+        if (!dk) return false;
+        return '$jhp2$' + cost + '$' + salt + '$' + dk;
     }
     function password_verify(pw, hash) {
-        var parts = String(hash).split('$');
-        if (parts.length < 5) return false;
-        var salt = parts[3];
-        /* compare in constant time: "===" leaks how many leading bytes matched */
-        return hash_equals(parts[4], J.sha256(String(pw) + salt));
+        var p = _pwd_parse(hash);
+        if (!p) return false;
+        var dk = J.pbkdf2Sha256(String(pw), p.salt, Math.pow(2, p.cost), 32);
+        if (!dk) return false;
+        /* constant time: "===" leaks how many leading chars matched */
+        return hash_equals(p.dk, dk);
     }
     function error_log(msg, type, dest) {
         J.log(3, String(msg));
@@ -1786,13 +1890,7 @@
             else out(top.data);
         }
         if (sessData && sessId) {
-            /* write + rename so concurrent workers never see a half file */
-            try {
-                var f = sessionFile(sessId);
-                var tmp = f + '.' + J.pid() + '.tmp';
-                J.writeFile(tmp, JSON.stringify(sessData));
-                J.rename(tmp, f);
-            } catch (e) { }
+            try { _sessionWrite(sessId); } catch (e) { }
         }
         userFuncs = {};
         J.flush();
@@ -2968,15 +3066,17 @@
         return raw ? hex2bin(out2) : out2;
     }
     function password_get_info(h) {
-        var parts = String(h).split('$');
-        if (parts.length < 5) return { algo: 0, algoName: '', options: {} };
-        return { algo: 1, algoName: 'jhp-sha256', options: { cost: Number(parts[2]) || 0 } };
+        var p = _pwd_parse(h);
+        if (!p) return { algo: 0, algoName: '', options: {} };
+        return { algo: 1, algoName: 'jhp-pbkdf2-sha256', options: { cost: p.cost } };
     }
     function password_needs_rehash(h, algo, opts) {
-        var info = password_get_info(h);
-        if (!info.algo) return true;
-        var cost = (opts && opts.cost) || 10000;
-        return Number(info.options.cost) !== Number(cost);
+        var p = _pwd_parse(h);
+        if (!p) return true;                 /* unknown or old $jhp$ format */
+        if (!_pwd_algo_ok(algo)) return true;/* a different algorithm */
+        var cost = _PWD_DEFAULT_COST;
+        if (opts && opts.cost !== undefined && opts.cost !== null) cost = Number(opts.cost);
+        return p.cost !== Math.floor(cost);
     }
 
     /* ---- date / time ------------------------------------------------ */

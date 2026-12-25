@@ -187,6 +187,12 @@ int jhp_sapi_header(jhp_request *r, const char *name, const char *value)
         return 0;
     if (r->headers_sent)
         return 0;
+    /* the same CRLF guard as jhp_request_add_header(): the replace branch below
+       copies the value straight into the existing slot, so a header sent twice
+       (header("X: ok") then header("X: a\r\nSet-Cookie: evil=1")) would smuggle
+       a second header into the response */
+    if (!header_text_ok(name, 1) || !header_text_ok(value ? value : "", 0))
+        return 0;
     if (!strcasecmp(name, "Status") || !strcasecmp(name, "HTTP/1.1")) {
         /* "HTTP/1.1 404 Not Found" style, tolerated for compatibility */
         const char *p = value;

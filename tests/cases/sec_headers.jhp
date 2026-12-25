@@ -1,0 +1,34 @@
+<?js
+/* 0.10.1: the HTTP client refuses anything that could split a header line.
+   Both rejections happen before a socket is opened, so no server is needed. */
+var ok = true;
+
+/* an object of headers is built by the runtime, so a value with CR/LF is a
+   programming error (TypeError), not a smuggled second header */
+var threw = false;
+try {
+    __jhp.httpFetch("http://127.0.0.1:1/x", "GET", { "X-A": "1\r\nX-Evil: 2" }, "", 200);
+} catch (e) {
+    threw = /header/i.test(e.message);           /* "header names must be tokens..." */
+}
+ok = ok && threw === true;
+/* the same check catches a bare CR and a control character */
+threw = false;
+try { __jhp.httpFetch("http://127.0.0.1:1/x", "GET", { "X-A": "a\rb" }, "", 200); } catch (e) { threw = true; }
+ok = ok && threw === true;
+threw = false;
+try { __jhp.httpFetch("http://127.0.0.1:1/x", "GET", { "X A": "1" }, "", 200); } catch (e) { threw = true; }
+ok = ok && threw === true;                      /* a space is not a token */
+
+/* a raw header block is validated line by line: a non-header line, an empty
+   line and obs-fold are all refused with false (no request is sent) */
+ok = ok && __jhp.httpFetch("http://127.0.0.1:1/x", "GET", "X-B: 2\r\nnot-a-header\r\n", "", 200) === false;
+ok = ok && __jhp.httpFetch("http://127.0.0.1:1/x", "GET", "X-B: 2\r\n\r\nX-C: 3\r\n", "", 200) === false;
+ok = ok && __jhp.httpFetch("http://127.0.0.1:1/x", "GET", "X-B: 2\r\n X-C: 3\r\n", "", 200) === false;
+ok = ok && __jhp.httpFetch("http://127.0.0.1:1/x", "GET", "X-B: 2\nX-C: 3\n", "", 200) === false;  /* bare LF */
+/* and a well formed block passes validation and only then fails to connect */
+ok = ok && __jhp.httpFetch("http://127.0.0.1:1/x", "GET", "X-B: 2\r\nAccept-Language: zh-CN\r\n", "", 200) === false;
+/* a method that contains a space would rewrite the request line */
+ok = ok && __jhp.httpFetch("http://127.0.0.1:1/x", "GET / HTTP/1.1", "", "", 200) === false;
+
+echo(ok ? "sec_headers OK" : "sec_headers FAIL");

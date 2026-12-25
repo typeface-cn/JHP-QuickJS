@@ -7,6 +7,7 @@
  */
 #include "jhp.h"
 #include "jhp_buf.h"
+#include "jhp_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,18 @@ typedef struct {
     int      headers_done;
     jhp_buf  headers;
 } cgi_ctx;
+
+static int file_exists(const char *path)
+{
+    FILE *f;
+    if (!path || !*path)
+        return 0;
+    f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    fclose(f);
+    return 1;
+}
 
 static char *dup_str(const char *s)
 {
@@ -226,6 +239,28 @@ int main(int argc, char **argv)
             return 0;
         }
         jhp_request_set_env(r, "SCRIPT_FILENAME", file);
+        /* jhp.doc_root: report it as DOCUMENT_ROOT when the web server did not,
+           and use it as the base for a relative SCRIPT_FILENAME */
+        {
+            const char *dr = jhp_ini_get("jhp.doc_root", "");
+            if (dr && *dr) {
+                const char *have = jhp_request_env(r, "DOCUMENT_ROOT");
+                if (!have || !*have)
+                    jhp_request_set_env(r, "DOCUMENT_ROOT", dr);
+                if (!(file[0] == '/' || file[0] == '\\') && !file_exists(file)) {
+                    char joined[2048];
+                    snprintf(joined, sizeof(joined), "%s%c%s", dr, JHP_PATH_SEP, file);
+                    if (file_exists(joined)) {
+                        char *nfile = dup_str(joined);
+                        if (nfile) {
+                            free(file);
+                            file = nfile;
+                            jhp_request_set_env(r, "SCRIPT_FILENAME", file);
+                        }
+                    }
+                }
+            }
+        }
         if (read_stdin_body(r) == 413) {
             char msg[160];
             int n;

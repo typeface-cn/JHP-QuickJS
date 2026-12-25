@@ -106,6 +106,53 @@ JHP_API int jhp_write_file(const char *path, const char *data, size_t len)
     return wrote == len ? 0 : -1;
 }
 
+/* Write "data" to "path", creating the file with "mode" bits.
+ *
+ * fopen() honours the umask, so a session file written with fopen() is 0644
+ * under the usual 022 until something chmods it - a window in which another
+ * local user can read it.  open(..., O_CREAT, mode) plus fchmod() closes that
+ * window: the file is born 0600 and any pre-existing file is narrowed too. */
+JHP_API int jhp_write_file_mode(const char *path, const char *data, size_t len, int mode)
+{
+    if (!path)
+        return -1;
+#ifdef _WIN32
+    {
+        FILE *f = fopen(path, "wb");
+        size_t wrote;
+        int rc;
+        if (!f)
+            return -1;
+        wrote = len ? fwrite(data, 1, len, f) : 0;
+        rc = fclose(f);
+        (void)mode;                 /* Windows has no POSIX mode bits */
+        return (wrote == len && rc == 0) ? 0 : -1;
+    }
+#else
+    {
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, (mode_t)mode);
+        size_t off = 0;
+        int rc = 0;
+        if (fd < 0)
+            return -1;
+        (void)fchmod(fd, (mode_t)mode);
+        while (off < len) {
+            ssize_t n = write(fd, data + off, len - off);
+            if (n <= 0) {
+                rc = -1;
+                break;
+            }
+            off += (size_t)n;
+        }
+        if (close(fd) != 0)
+            rc = -1;
+        if (rc != 0)
+            (void)unlink(path);
+        return rc;
+    }
+#endif
+}
+
 int jhp_path_exists(const char *path)
 {
 #ifdef _WIN32
@@ -443,40 +490,46 @@ JHP_API int jhp_getpid(void)
 #endif
 }
 
-JHP_API void jhp_random_bytes(unsigned char *buf, size_t len)
+JHP_API int jhp_random_bytes(unsigned char *buf, size_t len)
 {
+    if (!buf)
+        return -1;
     if (!len)
-        return;
+        return 0;
 #ifdef _WIN32
-    if (BCryptGenRandom(NULL, buf, (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0)
-        return;
     {
-        size_t i;
-        for (i = 0; i < len; i++)
-            buf[i] = (unsigned char)(rand() & 0xff);
+        size_t off = 0;
+        while (off < len) {
+            ULONG want = (ULONG)(len - off > 0x10000 ? 0x10000 : len - off);
+            if (BCryptGenRandom(NULL, buf + off, want, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+                return -1;
+            off += want;
+        }
     }
 #else
     {
         int fd = open("/dev/urandom", O_RDONLY);
-        if (fd >= 0) {
-            size_t got = 0;
-            while (got < len) {
-                ssize_t n = read(fd, buf + got, len - got);
-                if (n <= 0)
-                    break;
-                got += (size_t)n;
-            }
-            close(fd);
-            if (got == len)
-                return;
+        size_t got = 0;
+        int saved;
+        if (fd < 0)
+            return -1;
+        while (got < len) {
+            ssize_t n = read(fd, buf + got, len - got);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            got += (size_t)n;
         }
-        {
-            size_t i;
-            for (i = 0; i < len; i++)
-                buf[i] = (unsigned char)(rand() & 0xff);
+        saved = errno;
+        close(fd);
+        if (got != len) {
+            errno = saved;
+            return -1;
         }
     }
 #endif
+    return 0;
 }
 
 int jhp_utf8_decode(const char *s, size_t len, uint32_t *cp)

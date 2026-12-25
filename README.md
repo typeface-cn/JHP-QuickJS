@@ -22,11 +22,11 @@ var $rows = db_rows();               // 模板里定义的函数就是普通 JS 
 
 | | |
 |---|---|
-| 版本 | 0.10.0 |
+| 版本 | 0.10.1 |
 | 引擎 | QuickJS（构建时从官方源获取，不 vendored） |
 | 运行时 | C11，无第三方依赖（deflate、MD5/SHA、HTTP 客户端、SMTP 客户端都是自带的） |
 | 函数库 | 410 个全局函数（覆盖 PHP 手册条目 428/428，另 54 条改成 JS 内建写法） |
-| 测试 | 40 个 `ctest`（含 239 条与真 PHP 对拍的 conformance），Release 与 ASan 均全绿 |
+| 测试 | 44 个 `ctest`（含 239 条与真 PHP 对拍的 conformance），Release 与 ASan 均全绿 |
 | 平台 | Windows x64（MSVC，主目标）、Linux、macOS |
 
 ## 它是什么，不是什么
@@ -48,7 +48,7 @@ var $rows = db_rows();               // 模板里定义的函数就是普通 JS 
 python3 tools/fetch_deps.py          # 取 QuickJS 源码到 third_party/quickjs
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j8
-ctest --test-dir build               # 40/40
+ctest --test-dir build               # 44/44
 
 ./build/bin/jhp examples/hello.jhp
 ./build/bin/jhp -r 'echo(strtoupper("hello"), " ", date("Y-m-d"), "\n");'
@@ -186,12 +186,12 @@ for (const $id of [3, 1, 2]) {
 | `include_path` | `.` | `;` 分隔（POSIX 也可 `:`），`include_file()` 的第二级搜索路径 |
 | `display_errors` / `log_errors` / `error_log` | `1` / `0` / — | 错误页与日志；`html_errors` 决定是否转义并包 `<br />` |
 | `max_execution_time` | `30` | 秒；`0` 表示不限 |
-| `memory_limit` | `128M` | **只管 JS 堆**（QuickJS runtime 的 malloc 上限） |
+| `memory_limit` | `128M` | **只管 JS 堆**（QuickJS runtime 的 malloc 上限）；C 侧缓冲区看 `post_max_size` / `http.max_response_size` / `zlib.max_output_size` |
 | `post_max_size` | `64M` | 请求体上限（含 multipart 上传），超过回 413 |
 | `http.max_response_size` | `32M` | `file_get_contents('http://…')` / `httpFetch()` 的响应体上限 |
 | `zlib.max_output_size` | `64M` | `gzuncompress()` 等的解压输出上限（防压缩炸弹） |
 | `template.cache` / `compile.check_mtime` | `1` / `1` | 模板编译缓存；关掉后错误行号仍按模板源文件报（行映射挂在请求上） |
-| `session.save_path` / `session.name` / `session.gc_maxlifetime` | `""` / `JHPSESSID` / `1440` | 文件会话，0600 权限，写临时文件再 rename |
+| `session.save_path` / `session.name` / `session.gc_maxlifetime` | `""` / `JHPSESSID` / `1440` | 文件会话；空路径用系统临时目录；文件以 0600 创建后 rename 落位 |
 | `date.timezone` | `UTC` | `date()`/`strtotime()` 只认它，不读宿主 TZ |
 
 完整键表（27 个）与语义见 [`docs/MANUAL.md`](docs/MANUAL.md#5-配置)。
@@ -249,7 +249,7 @@ jhp_engine_free(e);
 ## 测试
 
 ```bash
-ctest --test-dir build                # 40 个用例
+ctest --test-dir build                # 44 个用例
 ctest --test-dir build -R cgi_        # 只看 CGI
 python3 tools/run_conformance.py --jhp build/bin/jhp \
         --expected tests/conformance/expected.txt --cases tests/conformance/cases.txt
@@ -258,8 +258,22 @@ python3 tools/fcgi_smoke.py build/bin/jhp-fpm       # 真 FastCGI 客户端
 python3 tools/mysqli_smoke.py                        # 需要 JHP_MYSQL_TEST=1 与一个 MySQL
 ```
 
-CI 在 Windows x64 上跑同一套：编译 → 40 个 ctest → FPM 冒烟 → Apache 模块冒烟 →
+CI 在 Windows x64 上跑同一套：编译 → 44 个 ctest → FPM 冒烟 → Apache 模块冒烟 →
 打包 `dist\jhp-<ver>-win64.zip` → 上传 artifact。
+
+## 安全默认值
+
+0.10.1 把几处“看着像锁、其实不是”的地方换成了真做法（细节见
+[`docs/MANUAL.md`](docs/MANUAL.md#17-安全默认值)）：
+
+- `password_hash()` 是 PBKDF2-HMAC-SHA256（默认 cost 17，盐每次随机），
+  `password_verify()` 按存储里的 cost 重算并恒定时间比较；`PASSWORD_BCRYPT` 这类不存在的算法返回 `false`；
+- `random_int()`/`random_bytes()` 只用操作系统 CSPRNG，取不到就抛错，**不回退** `Math.random()`；
+  `random_bytes(n)` 返回 `Uint8Array`（JHP 的字符串是 UTF-8 文本，装不下任意字节）；
+- `header()` 的名字/值不许带 CR/LF，同名头覆盖的分支同样校验；
+- 会话文件以 `0600` 创建后 rename 落位，临时名带 CSPRNG 后缀；
+- HTTP 客户端的头既可由运行时从对象安全拼装，也可以给字符串块（逐行校验，非法返回 `false`）；
+- `tools/fetch_quickjs.py` 钉版本 + 校验 SHA-256，构建可复现。
 
 ## 三条最容易踩的兼容性
 

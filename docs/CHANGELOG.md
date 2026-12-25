@@ -1,3 +1,66 @@
+## 0.10.1 — 安全修补
+
+0.10.0 定下了“JavaScript 语法 + PHP 功能”的方向，这一版只修安全与工程问题，不动语法与函数面。
+
+### 修复（来自安全评审，逐条已加回归用例）
+
+- **响应头 CRLF 注入**（高）：`header()` 同名头走的是覆盖分支，原先直接复制值、不校验，
+  `header("X: ok"); header("X: a\r\nSet-Cookie: evil=1")` 能多插一个响应头。
+  现在 `jhp_sapi_header()` 在入口对 name/value 统一跑 `header_text_ok()`，prelude 的
+  `header()` 也先查一遍并 `trigger_error(..., E_WARNING)`（返回 `false`，头丢弃）。
+  用例：`cgi_header_inject`。
+- **口令哈希与随机整数不满足密码学要求**（高）：`password_hash()` 原先是一次
+  `sha256(pw+salt)`、8 字节盐、`cost` 读了不用；`random_int()` 用 `Math.random()`。
+  现在口令是 PBKDF2-HMAC-SHA256（`src/core/jhp_std_hash.c` 里新增 C 实现
+  `js_pbkdf2_sha256()`，绑定 `J.pbkdf2Sha256`），格式 `$jhp2$<cost>$<盐>$<派生键>`，
+  默认 cost 17、范围 4..22；`password_verify()` 用存储的 cost 重算 + `hash_equals()`；
+  `password_needs_rehash()` 比较 cost，旧 `$jhp$` 一律视为需重算；
+  `random_int()` 改为从 CSPRNG 取样 + 拒绝采样，宽度上限 2^53（超了抛错，不无限循环）。
+  用例：`cli_sec_password`。
+- **会话文件权限 0644 / 临时名竞争**（中）：`shutdown()` 原先写 `f.<pid>.tmp` 再 rename，
+  新文件按 umask 生成 0644，且多线程 SAPI 下同名互踩。现在统一走 `_sessionWrite()`：
+  `J.writeFile(tmp, data, 0600)`（新增 `jhp_write_file_mode()`，`open(O_CREAT, mode)` +
+  `fchmod`，失败即 `unlink`），临时名带 12 位 CSPRNG hex，rename 落位保持 0600。
+  用例：`cli_sec_session`。
+- **CSPRNG 失败静默回退 / `random_bytes()` 语义**（中）：`jhp_random_bytes()` 在
+  `/dev/urandom`、`BCryptGenRandom` 失败时回退到未播种的 `rand()`，`js_random_hex()` 还有
+  256 字节上限。现在 `jhp_random_bytes()` 返回 `int`（0/-1），删除回退，失败由调用方抛
+  `InternalError`；`js_random_hex()` 动态分配（上限 1 MiB）；新增 `J.randomBytes(n)` →
+  `Uint8Array`，`random_bytes(n)` 不再经 `_u8str()` 把字节替换成 U+FFFD，
+  `strlen(random_bytes(16))` 是 16，`bin2hex(random_bytes(n))` 是 2n 个字符。
+  用例：`cli_sec_password`。
+- **HTTP 客户端头注入 / 指针比较 / 上传权限窗口**（低）：
+  `http_once()` 现在校验 host/path/method 不含 CR/LF、method 是 token、头块逐行合法
+  （禁空行、obs-fold、裸 LF、非头行），`httpFetch()` 第 3 参数还接受 `{ "Name": "value" }`
+  对象并由运行时拼装（值非法直接 `TypeError`）；`Host:` 在非 80 端口带 `:port`；
+  用 `method_owned`/`extra_owned` 标志替代 `method != "GET"` 指针比较（`-Waddress`）；
+  上传临时文件改为 `jhp_write_file_mode(..., 0600)` 直写，不再 write→chmod。
+  用例：`cli_sec_headers`。
+- **文档与实现不一致**：`doc_root` 真正落地（CGI/CLI 写入 `DOCUMENT_ROOT`，并作为相对脚本路径
+  在 cwd 找不到时的兜底基准）；`session.save_path` 为空时说明改成“系统临时目录”，不再写不存在的
+  `jhp-sessions`；README / MANUAL / COMPAT 同步会话权限、`random_bytes` 返回类型、
+  `password_hash` 格式与 `httpFetch` 头校验。
+- **构建可复现**：`tools/fetch_quickjs.py` 增加 `PINNED_SHA256`（本次钉 `v0.19.0`）、
+  `--sha256` / `JHP_QUICKJS_SHA256` / `--sha256 none`，下载与复用缓存都校验；
+  CMake 透传 `JHP_QUICKJS_SHA256`，未钉版本时给出“不可复现”提示。
+- 清理 `CMakeLists.txt` 两处悬空/错位注释。
+
+### 破坏性变更（相对 0.10.0）
+
+- `password_hash()` 产出的哈希串格式变了（`$jhp$…` → `$jhp2$cost$salt$dk`），
+  旧哈希 `password_verify()` 返回 `false`，`password_needs_rehash()` 返回 `true`——按需重算即可；
+- `random_bytes()` 返回 `Uint8Array` 而不是字符串（PHP 返回二进制字符串，JHP 字符串是 UTF-8 文本，
+  装不下任意字节）；`strlen()`/`bin2hex()` 已能直接处理 typed array；
+- `random_int()` 的范围上限是 2^53，超出抛 `Error`；
+- `password_hash()` 对未知 `$algo` 返回 `false`（不抛异常、不降级）。
+
+### 测试
+
+`ctest` 从 40 个用例增至 44 个（新增 `cli_sec_password`、`cli_sec_session`、`cli_sec_headers`、
+`cgi_header_inject`），Release 与 ASan 全绿。
+
+---
+
 ## 0.10.0 — 去掉 PHP 语法层（破坏性）
 
 **方向变了**：JHP 不再是“PHP 语法的模板引擎”，而是“**JavaScript 语法 + PHP 功能**”。

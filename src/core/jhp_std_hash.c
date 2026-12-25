@@ -543,6 +543,99 @@ static JSValue js_hmac(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     return JS_NewString(ctx, hex);
 }
 
+/* PBKDF2-HMAC-SHA256 ---------------------------------------------------
+   password_hash() needs a real key-stretching function.  Doing the loop in
+   JavaScript costs one C call per iteration; here the whole stretch runs in
+   C, so a cost that actually hurts an attacker stays fast for the server.
+   Returns lowercase hex of "dklen" bytes. */
+static JSValue js_pbkdf2_sha256(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    const char *pass = NULL, *salt = NULL;
+    size_t plen = 0, slen = 0;
+    int32_t iterations = 1000, dklen = 32;
+    unsigned char *dk = NULL;
+    char *hex = NULL;
+    uint32_t block = 1, pos = 0;
+    unsigned char u[32], t[32];
+    JSValue r;
+
+    (void)this_val;
+    if (argc < 2)
+        return JS_NULL;
+    pass = JS_ToCStringLen(ctx, &plen, argv[0]);
+    if (!pass)
+        return JS_EXCEPTION;
+    salt = JS_ToCStringLen(ctx, &slen, argv[1]);
+    if (!salt) {
+        JS_FreeCString(ctx, pass);
+        return JS_EXCEPTION;
+    }
+    if (argc >= 3)
+        JS_ToInt32(ctx, &iterations, argv[2]);
+    if (argc >= 4)
+        JS_ToInt32(ctx, &dklen, argv[3]);
+    if (iterations < 1)
+        iterations = 1;
+    if (iterations > (1 << 24))
+        iterations = 1 << 24;
+    if (dklen < 1)
+        dklen = 32;
+    if (dklen > 1024)
+        dklen = 1024;
+
+    dk = (unsigned char *)malloc((size_t)dklen);
+    hex = (char *)malloc((size_t)dklen * 2 + 1);
+    if (!dk || !hex) {
+        free(dk);
+        free(hex);
+        JS_FreeCString(ctx, salt);
+        JS_FreeCString(ctx, pass);
+        return JS_ThrowOutOfMemory(ctx);
+    }
+    while (pos < (uint32_t)dklen) {
+        unsigned char blk[4];
+        unsigned char *msg;
+        int i, j;
+        size_t mlen = slen + 4;
+
+        blk[0] = (unsigned char)(block >> 24);
+        blk[1] = (unsigned char)(block >> 16);
+        blk[2] = (unsigned char)(block >> 8);
+        blk[3] = (unsigned char)block;
+        msg = (unsigned char *)malloc(mlen ? mlen : 1);
+        if (!msg) {
+            free(dk);
+            free(hex);
+            JS_FreeCString(ctx, salt);
+            JS_FreeCString(ctx, pass);
+            return JS_ThrowOutOfMemory(ctx);
+        }
+        if (slen)
+            memcpy(msg, salt, slen);
+        memcpy(msg + slen, blk, 4);
+        hmac_sha256((const unsigned char *)pass, plen, msg, mlen, u);
+        free(msg);
+        memcpy(t, u, 32);
+        for (i = 1; i < iterations; i++) {
+            hmac_sha256((const unsigned char *)pass, plen, u, 32, u);
+            for (j = 0; j < 32; j++)
+                t[j] ^= u[j];
+        }
+        for (j = 0; j < 32 && pos < (uint32_t)dklen; j++)
+            dk[pos++] = t[j];
+        block++;
+    }
+    for (pos = 0; pos < (uint32_t)dklen; pos++)
+        snprintf(hex + pos * 2, 3, "%02x", dk[pos]);
+    hex[dklen * 2] = '\0';
+    free(dk);
+    JS_FreeCString(ctx, salt);
+    JS_FreeCString(ctx, pass);
+    r = JS_NewStringLen(ctx, hex, (size_t)dklen * 2);
+    free(hex);
+    return r;
+}
+
 /* base64 ------------------------------------------------------------- */
 static const char b64tab[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1140,6 +1233,8 @@ int jhp_install_hash(JSContext *ctx)
     JS_SetPropertyStr(ctx, o, "base64Encode", JS_NewCFunction(ctx, js_b64_encode, "base64Encode", 1));
     JS_SetPropertyStr(ctx, o, "base64Decode", JS_NewCFunction(ctx, js_b64_decode, "base64Decode", 1));
     JS_SetPropertyStr(ctx, o, "crc32", JS_NewCFunction(ctx, js_crc32, "crc32", 1));
+    JS_SetPropertyStr(ctx, o, "pbkdf2Sha256",
+                      JS_NewCFunction(ctx, js_pbkdf2_sha256, "pbkdf2Sha256", 4));
     JS_SetPropertyStr(ctx, o, "sha512", JS_NewCFunction(ctx, js_sha512, "sha512", 1));
     JS_SetPropertyStr(ctx, o, "crypt", JS_NewCFunction(ctx, js_crypt, "crypt", 2));
     JS_FreeValue(ctx, o);

@@ -3,20 +3,33 @@
 
     python tools/fetch_quickjs.py                    # newest release, print path
     python tools/fetch_quickjs.py --print-dir        # only the path, for scripts
-    python tools/fetch_quickjs.py --version v0.18.0  # pin one release
+    python tools/fetch_quickjs.py --version v0.19.0  # pin one release
+    python tools/fetch_quickjs.py --sha256 <hex>     # pin the archive too
     python tools/fetch_quickjs.py --dest /tmp/qjs    # where to unpack
 
-QuickJS is not stored in this repository: every configure downloads the release
-you ask for (newest by default) so a build always runs against current upstream.
-The unpacked tree is cached, so a second configure is a no-op.
+QuickJS is not stored in this repository: configure downloads the release you
+ask for (newest by default, or -DJHP_QUICKJS_VERSION=v0.19.0) and caches the
+unpacked tree, so a second configure is a no-op.
+
+Reproducibility: "newest" moves.  Two things make a build repeatable:
+  * pin the version (-DJHP_QUICKJS_VERSION / --version), and
+  * pin the archive hash (PINNED_SHA256 below, --sha256, or
+    JHP_QUICKJS_SHA256), which is checked after download.
+Without either the build still works but records that it is not reproducible.
+`--sha256 none` is the explicit opt-out (mirrors whose tarballs differ).
 
 Sources, in order:
   1. https://github.com/quickjs-ng/quickjs/releases/latest  (redirect only, no API)
   2. git ls-remote --tags (used when the redirect is blocked)
   3. FALLBACK_VERSION, baked in so a fully offline machine still has a name to
      ask for in its local cache
+
+If the archive is already in the cache, its hash is verified before it is
+reused, so a poisoned cache is caught as well.
 """
 import argparse
+import hashlib
+import hmac
 import io
 import os
 import re
@@ -28,7 +41,13 @@ import time
 import urllib.request
 
 REPO = "quickjs-ng/quickjs"
-FALLBACK_VERSION = "v0.18.0"
+FALLBACK_VERSION = "v0.19.0"
+
+# sha256 of the codeload tarball for a release, i.e. the artefact this project
+# was actually built and tested against.  Add an entry after bumping the pin.
+PINNED_SHA256 = {
+    "v0.19.0": "99e20b45dc75293abad3a795957de1a5302e16bdbc707c93550aaf20c9891baf",
+}
 REQUIRED = ("quickjs.c", "quickjs.h", "libregexp.c", "libunicode.c", "dtoa.c")
 ENV_DIR = "JHP_QUICKJS_DIR"
 
@@ -68,6 +87,40 @@ def newest_version():
 
     log("using baked-in %s" % FALLBACK_VERSION)
     return FALLBACK_VERSION
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def expected_sha256(version, override):
+    """What the archive must hash to, or None when nothing is pinned."""
+    if override:
+        if override.lower() in ("none", "off", "no"):
+            return None
+        return override.lower()
+    env = os.environ.get("JHP_QUICKJS_SHA256")
+    if env:
+        return env.lower()
+    return PINNED_SHA256.get(version)
+
+
+def verify_archive(path, version, override):
+    want = expected_sha256(version, override)
+    got = sha256_file(path)
+    if want is None:
+        log("warning: no sha256 pinned for %s (archive %s); pass --sha256 or "
+            "JHP_QUICKJS_SHA256 to make this build reproducible" % (version, got))
+        return True
+    if len(want) != 64 or not hmac.compare_digest(got, want):
+        raise SystemExit("sha256 mismatch for QuickJS %s:\n  expected %s\n  got      %s"
+                         % (version, want, got))
+    log("sha256 ok (%s)" % got)
+    return True
 
 
 def download(version, dest_file):
@@ -149,7 +202,7 @@ def stale(path, ttl):
         return True
 
 
-def fetch(version, dest_root, force=False):
+def fetch(version, dest_root, force=False, sha256=None):
     version = version or newest_version()
     target = os.path.join(dest_root, "quickjs-" + version.lstrip("v"))
     if os.path.isdir(target) and not force:
@@ -164,6 +217,8 @@ def fetch(version, dest_root, force=False):
     archive = os.path.join(dest_root, "quickjs-%s.tar.gz" % version.lstrip("v"))
     if force or not os.path.isfile(archive):
         download(version, archive)
+    # verify before unpacking - a cached archive is checked every time
+    verify_archive(archive, version, sha256)
     unpack(archive, target)
     log("unpacked %s -> %s (engine %s)" % (version, target, have_version_macro(target)))
     return target
@@ -177,10 +232,12 @@ def main():
     ap.add_argument("--print-dir", action="store_true",
                     help="print only the source directory, for CMake or a shell")
     ap.add_argument("--force", action="store_true", help="re-download and re-unpack")
+    ap.add_argument("--sha256", default=None,
+                    help="expected sha256 of the archive (\"none\" to skip the check)")
     args = ap.parse_args()
 
     dest = args.dest or os.environ.get(ENV_DIR + "_CACHE") or cache_root()
-    path = fetch(args.version, dest, args.force)
+    path = fetch(args.version, dest, args.force, args.sha256)
     if args.print_dir:
         sys.stdout.write(path + "\n")
     else:

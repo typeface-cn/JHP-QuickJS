@@ -21,6 +21,10 @@ char       *jhp_strlower_dup(const char *s);
 
 JHP_API char       *jhp_read_file(const char *path, size_t *out_len);
 JHP_API int         jhp_write_file(const char *path, const char *data, size_t len);
+/* same as jhp_write_file(), but the file is created with "mode" (0600 for
+   session files and uploads) and the mode is forced with fchmod so a 022 umask
+   cannot widen it; the file never exists with looser permissions */
+JHP_API int         jhp_write_file_mode(const char *path, const char *data, size_t len, int mode);
 int         jhp_path_exists(const char *path);
 JHP_API int         jhp_path_is_dir(const char *path);
 int         jhp_path_is_file(const char *path);
@@ -41,6 +45,7 @@ JHP_API int64_t     jhp_now_ms(void);
 int64_t     jhp_monotonic_ms(void);
 void        jhp_sleep_ms(int64_t ms);
 JHP_API int  jhp_getpid(void);
+JHP_API int  jhp_random_bytes(unsigned char *buf, size_t len);
 
 int         jhp_utf8_strlen(const char *s, size_t len);
 /* decode one utf8 codepoint, returns bytes consumed (>=1) */

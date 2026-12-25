@@ -1,4 +1,4 @@
-# PHP 手册条目覆盖率（0.10.0）
+# PHP 手册条目覆盖率（0.10.1）
 
 `tools/php-functions.txt` 是 PHP 手册里**模板真正会用到的** 428 个函数名（分组清单）。
 `tools/php_coverage.py --strict` 逐个对账：要么 JHP 的全局里有这个函数，要么
