@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """Fetch a QuickJS source tree instead of vendoring one.
 
-    python tools/fetch_quickjs.py                    # newest release, print path
+    python tools/fetch_quickjs.py                    # pinned release, print path
     python tools/fetch_quickjs.py --print-dir        # only the path, for scripts
-    python tools/fetch_quickjs.py --version v0.19.0  # pin one release
+    python tools/fetch_quickjs.py --version v0.18.0  # pin another release
+    python tools/fetch_quickjs.py --version latest   # newest upstream release
     python tools/fetch_quickjs.py --sha256 <hex>     # pin the archive too
     python tools/fetch_quickjs.py --dest /tmp/qjs    # where to unpack
 
-QuickJS is not stored in this repository: configure downloads the release you
-ask for (newest by default, or -DJHP_QUICKJS_VERSION=v0.19.0) and caches the
-unpacked tree, so a second configure is a no-op.
+QuickJS is not stored in this repository: configure downloads a pinned release
+(overridable with -DJHP_QUICKJS_VERSION) and caches the unpacked tree, so a
+second configure is a no-op.
 
-Reproducibility: "newest" moves.  Two things make a build repeatable:
-  * pin the version (-DJHP_QUICKJS_VERSION / --version), and
-  * pin the archive hash (PINNED_SHA256 below, --sha256, or
-    JHP_QUICKJS_SHA256), which is checked after download.
-Without either the build still works but records that it is not reproducible.
+Reproducibility: the default is the release this version was verified against,
+and its archive hash is pinned in PINNED_SHA256.  A build against another
+release is repeatable once you also give its hash (--sha256 / JHP_QUICKJS_SHA256);
 `--sha256 none` is the explicit opt-out (mirrors whose tarballs differ).
 
 Sources, in order:
@@ -203,7 +202,9 @@ def stale(path, ttl):
 
 
 def fetch(version, dest_root, force=False, sha256=None):
-    version = version or newest_version()
+    if version == "latest":
+        version = newest_version()
+    version = version or FALLBACK_VERSION
     target = os.path.join(dest_root, "quickjs-" + version.lstrip("v"))
     if os.path.isdir(target) and not force:
         if version in BRANCH_REFS and stale(target, BRANCH_TTL):
@@ -227,7 +228,7 @@ def fetch(version, dest_root, force=False, sha256=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--version", help="release tag, e.g. v0.18.0 (default: newest)")
+    ap.add_argument("--version", help="release tag, e.g. v0.18.0 (default: pinned %s; 'latest' tracks upstream)" % FALLBACK_VERSION)
     ap.add_argument("--dest", default=None, help="cache directory (default: %s)" % cache_root())
     ap.add_argument("--print-dir", action="store_true",
                     help="print only the source directory, for CMake or a shell")

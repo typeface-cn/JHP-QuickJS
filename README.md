@@ -22,11 +22,11 @@ var $rows = db_rows();               // 模板里定义的函数就是普通 JS 
 
 | | |
 |---|---|
-| 版本 | 0.10.1 |
-| 引擎 | QuickJS（构建时从官方源获取，不 vendored） |
+| 版本 | 0.10.2 |
+| 引擎 | QuickJS 0.19.0（构建时获取并固定版本，不 vendored） |
 | 运行时 | C11，无第三方依赖（deflate、MD5/SHA、HTTP 客户端、SMTP 客户端都是自带的） |
 | 函数库 | 410 个全局函数（覆盖 PHP 手册条目 428/428，另 54 条改成 JS 内建写法） |
-| 测试 | 44 个 `ctest`（含 239 条与真 PHP 对拍的 conformance），Release 与 ASan 均全绿 |
+| 测试 | 47 个 `ctest`（含 239 条与真 PHP 对拍的 conformance），Release 与 ASan 均全绿 |
 | 平台 | Windows x64（MSVC，主目标）、Linux、macOS |
 
 ## 它是什么，不是什么
@@ -186,12 +186,12 @@ for (const $id of [3, 1, 2]) {
 | `include_path` | `.` | `;` 分隔（POSIX 也可 `:`），`include_file()` 的第二级搜索路径 |
 | `display_errors` / `log_errors` / `error_log` | `1` / `0` / — | 错误页与日志；`html_errors` 决定是否转义并包 `<br />` |
 | `max_execution_time` | `30` | 秒；`0` 表示不限 |
-| `memory_limit` | `128M` | **只管 JS 堆**（QuickJS runtime 的 malloc 上限）；C 侧缓冲区看 `post_max_size` / `http.max_response_size` / `zlib.max_output_size` |
+| `memory_limit` | `128M` | **只管 JS 堆**（QuickJS runtime 的 malloc 上限） |
 | `post_max_size` | `64M` | 请求体上限（含 multipart 上传），超过回 413 |
 | `http.max_response_size` | `32M` | `file_get_contents('http://…')` / `httpFetch()` 的响应体上限 |
 | `zlib.max_output_size` | `64M` | `gzuncompress()` 等的解压输出上限（防压缩炸弹） |
 | `template.cache` / `compile.check_mtime` | `1` / `1` | 模板编译缓存；关掉后错误行号仍按模板源文件报（行映射挂在请求上） |
-| `session.save_path` / `session.name` / `session.gc_maxlifetime` | `""` / `JHPSESSID` / `1440` | 文件会话；空路径用系统临时目录；文件以 0600 创建后 rename 落位 |
+| `session.save_path` / `session.name` / `session.gc_maxlifetime` | `""` / `JHPSESSID` / `1440` | 文件会话，默认 `<tmp>/jhp-sessions`，0600 权限，写临时文件 + chmod + rename |
 | `date.timezone` | `UTC` | `date()`/`strtotime()` 只认它，不读宿主 TZ |
 
 完整键表（27 个）与语义见 [`docs/MANUAL.md`](docs/MANUAL.md#5-配置)。
@@ -249,7 +249,7 @@ jhp_engine_free(e);
 ## 测试
 
 ```bash
-ctest --test-dir build                # 44 个用例
+ctest --test-dir build                # 47 个用例
 ctest --test-dir build -R cgi_        # 只看 CGI
 python3 tools/run_conformance.py --jhp build/bin/jhp \
         --expected tests/conformance/expected.txt --cases tests/conformance/cases.txt
@@ -258,27 +258,29 @@ python3 tools/fcgi_smoke.py build/bin/jhp-fpm       # 真 FastCGI 客户端
 python3 tools/mysqli_smoke.py                        # 需要 JHP_MYSQL_TEST=1 与一个 MySQL
 ```
 
-CI 在 Windows x64 上跑同一套：编译 → 44 个 ctest → FPM 冒烟 → Apache 模块冒烟 →
+CI 在 Windows x64 上跑同一套：编译 → 47 个 ctest → FPM 冒烟 → Apache 模块冒烟 →
 打包 `dist\jhp-<ver>-win64.zip` → 上传 artifact。
 
 ## 安全默认值
 
-0.10.1 把几处“看着像锁、其实不是”的地方换成了真做法（细节见
-[`docs/MANUAL.md`](docs/MANUAL.md#17-安全默认值)）：
-
-- `password_hash()` 是 PBKDF2-HMAC-SHA256（默认 cost 17，盐每次随机），
-  `password_verify()` 按存储里的 cost 重算并恒定时间比较；`PASSWORD_BCRYPT` 这类不存在的算法返回 `false`；
-- `random_int()`/`random_bytes()` 只用操作系统 CSPRNG，取不到就抛错，**不回退** `Math.random()`；
-  `random_bytes(n)` 返回 `Uint8Array`（JHP 的字符串是 UTF-8 文本，装不下任意字节）；
-- `header()` 的名字/值不许带 CR/LF，同名头覆盖的分支同样校验；
-- 会话文件以 `0600` 创建后 rename 落位，临时名带 CSPRNG 后缀；
-- HTTP 客户端的头既可由运行时从对象安全拼装，也可以给字符串块（逐行校验，非法返回 `false`）；
-- `tools/fetch_quickjs.py` 钉版本 + 校验 SHA-256，构建可复现。
+- `password_hash()` 是 PBKDF2-HMAC-SHA256（128 位随机盐，`opts.cost` 为迭代次数，默认 120000），
+  `password_verify()` 按哈希串里的迭代次数重算并做常数时间比较；只实现这一种算法，
+  传入 `"bcrypt"`、`"argon2id"` 之类返回 `false`，**不静默降级**；
+- `random_int()`、`random_bytes()`、`randomHex()` 只用操作系统 CSPRNG（`/dev/urandom`，
+  Linux 上再兜底 `getrandom()`；Windows `BCryptGenRandom`），取不到就抛错，不回退 `Math.random()`；
+- `header()` 的名字/值不许带 CR/LF，同名头覆盖的分支同样校验；HTTP 客户端请求头按
+  token / 逐行校验，也可以把 `{"Name":"value"}` 对象交给运行时拼装；
+- 会话文件与上传临时文件以 `0600` 直接创建（`open(..., O_CREAT, 0600)`，没有先 0644 再 chmod
+  的窗口），写入走随机名临时文件 + rename；
+- `jhp.doc_root` 非空时，Web SAPI 拒绝执行文档根之外的脚本（403）；
+- QuickJS 默认钉在 `v0.19.0`，并校验 tarball 的 SHA-256（`tools/fetch_quickjs.py`）。
 
 ## 三条最容易踩的兼容性
 
 1. **字符串是 UTF-8 文本**，不是字节数组。`strlen("中文")` 是 6（字节数），但不存在
-   “非法字节串”这种值：`hex2bin()` 的结果必须能按 UTF-8 解码，否则给 `false`。
+   “非法字节串”这种值：`hex2bin()` 遇到非 UTF-8 字节返回 `false`；`random_bytes(n)`
+   返回 `n` 个由 CSPRNG 生成的可打印 ASCII 字符（94 个取值 = 6.55 bit/字节，需要满
+   8 bit/字节熵时用 `randomHex(n)`）。
 2. **没有引用的 `&`**。数组/对象天然共享；`preg_match()` 的出参传对象（`$m.value`）或数组。
 3. **`echo` 是函数**。`echo $x;` 是语法错误，必须写 `echo($x);`；这也是把 PHP 模板搬过来时
    最常见的第一个报错。

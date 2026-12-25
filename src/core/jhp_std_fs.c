@@ -445,12 +445,8 @@ static JSValue js_tempnam(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     for (i = 0; i < 16 && fd < 0; i++) {
         char suffix[17];
         int k;
-        if (jhp_random_bytes(rnd, sizeof(rnd)) != 0) {
-            free(dir);
-            free(prefix);
-            JS_ThrowInternalError(ctx, "jhp: no OS random source available");
-            return JS_EXCEPTION;
-        }
+        if (!jhp_random_bytes(rnd, sizeof(rnd)))
+            break;
         for (k = 0; k < (int)sizeof(rnd); k++)
             snprintf(suffix + k * 2, 3, "%02x", rnd[k]);
         snprintf(name, sizeof(name), "%s%sjhp%s%s.tmp", tdir,

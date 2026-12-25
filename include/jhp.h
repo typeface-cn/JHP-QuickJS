@@ -18,8 +18,8 @@
 extern "C" {
 #endif
 
-#define JHP_VERSION       "0.10.1"
-#define JHP_API_VERSION   20261225u
+#define JHP_VERSION       "0.10.2"
+#define JHP_API_VERSION   20261226u
 #define JHP_MODULE_ABI    20261223u
 
 /* ------------------------------------------------------------------ */
@@ -159,10 +159,8 @@ JHP_API int         jhp_write_file(const char *path, const char *data, size_t le
 JHP_API int         jhp_write_file_mode(const char *path, const char *data, size_t len, int mode);
 JHP_API char       *jhp_temp_dir(void);
 JHP_API int64_t     jhp_now_ms(void);
-/* OS CSPRNG only: returns 0 on success, -1 when no entropy source works.
-   There is no rand() fallback - a silent fallback would make session ids,
-   salts and upload names predictable. */
 JHP_API int         jhp_random_bytes(unsigned char *buf, size_t len);
+JHP_API int         jhp_doc_root_allows(const char *path);
 
 #ifdef __cplusplus
 }

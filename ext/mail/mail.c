@@ -665,7 +665,8 @@ static int write_to_file(const char *dir, const char *payload, size_t len)
     /* timestamp alone collides: two worker processes handling one request each
        in the same second would write the same file.  Add the pid and 6 random
        bytes so concurrent requests never overwrite each other. */
-    jhp_random_bytes(rnd, sizeof rnd);
+    if (!jhp_random_bytes(rnd, sizeof rnd))
+        return 0;
     for (i = 0; i < (int)sizeof rnd; i++)
         snprintf(suffix + i * 2, 3, "%02x", rnd[i]);
     suffix[12] = 0;

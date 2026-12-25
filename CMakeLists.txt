@@ -1,16 +1,18 @@
 cmake_minimum_required(VERSION 3.20)
-project(jhp VERSION 0.10.1 LANGUAGES C)
+project(jhp VERSION 0.10.2 LANGUAGES C)
 
 # ---------------------------------------------------------------------------
 # layout / options
 # ---------------------------------------------------------------------------
-# QuickJS is not vendored: the configure step downloads it (latest release by
-# default) into a cache directory, so every build runs against current upstream.
+# QuickJS is not vendored: configure downloads a pinned release into a cache
+# directory (pass -DJHP_QUICKJS_VERSION=latest to track upstream), so builds are
+# reproducible. The archive hash of the pinned release is verified too (see
+# tools/fetch_quickjs.py); override with JHP_QUICKJS_SHA256, or "none" to skip.
 # Point JHP_QUICKJS_DIR at a tree of your own to skip the download entirely
 # (air-gapped machines, or a local QuickJS checkout you are patching).
 option(JHP_QUICKJS_FETCH  "Download QuickJS at configure time" ON)
 set(JHP_QUICKJS_VERSION   "" CACHE STRING
-    "QuickJS release tag to build (empty = newest release)")
+    "QuickJS release tag to build (empty = pinned verified release)")
 set(JHP_QUICKJS_SHA256    "" CACHE STRING
     "Expected sha256 of the QuickJS tarball (empty = the pinned value for that
      release; \"none\" disables the check)")
@@ -49,11 +51,6 @@ if(_jhp_fetch_qjs)
     if(JHP_QUICKJS_CACHE)
         list(APPEND _qjs_args --dest "${JHP_QUICKJS_CACHE}")
     endif()
-    if(NOT JHP_QUICKJS_VERSION)
-        message(STATUS "QuickJS: no JHP_QUICKJS_VERSION pinned - the newest release is used, "
-                       "so this build is not byte-reproducible (pin the version and its "
-                       "JHP_QUICKJS_SHA256 to make it so)")
-    endif()
     execute_process(
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/fetch_quickjs.py"
                 ${_qjs_args}
@@ -65,6 +62,10 @@ if(_jhp_fetch_qjs)
         message(FATAL_ERROR
             "fetching QuickJS failed (exit ${_qjs_rc}):\n${_qjs_err}\n"
             "Pass -DJHP_QUICKJS_DIR=<tree> to build against a local copy.")
+    endif()
+    if(JHP_QUICKJS_VERSION AND NOT JHP_QUICKJS_SHA256)
+        message(STATUS "QuickJS: ${JHP_QUICKJS_VERSION} is not the pinned release; "
+                       "pass -DJHP_QUICKJS_SHA256=<hex> to make this build reproducible")
     endif()
     set(JHP_QUICKJS_DIR "${_qjs_out}" CACHE PATH "QuickJS (quickjs-ng) source tree" FORCE)
 endif()
@@ -479,7 +480,8 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_echo_if PROPERTIES PASS_REGULAR_EXPRESSION "echo_if OK")
     add_test(NAME cli_str COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/str.jhp)
     set_tests_properties(cli_str PROPERTIES PASS_REGULAR_EXPRESSION "str OK")
-    # apcu only holds scalars, and the limits are part of the contract
+    # source-review regressions: %i in sprintf, prototype pollution through
+    # query-string keys, sha512/checkdnsrr leaks; apcu only holds scalars
     add_test(NAME cli_apcu COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/apcu.jhp)
     set_tests_properties(cli_apcu PROPERTIES PASS_REGULAR_EXPRESSION "apcu OK")
     add_test(NAME cli_objops COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/objops.jhp)
@@ -488,6 +490,21 @@ if(JHP_BUILD_TESTS)
     set_tests_properties(cli_strfns PROPERTIES PASS_REGULAR_EXPRESSION "strfns OK")
     add_test(NAME cli_regress COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/regress.jhp)
     set_tests_properties(cli_regress PROPERTIES PASS_REGULAR_EXPRESSION "regress OK")
+    # CSPRNG, PBKDF2 password hashing, hex2bin and session_id validation
+    add_test(NAME cli_security COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/security.jhp)
+    set_tests_properties(cli_security PROPERTIES PASS_REGULAR_EXPRESSION "SECURITY OK")
+    # 0.10.2: algorithm whitelist, rejection-sampled random_bytes, unbounded randomHex
+    add_test(NAME cli_sec_password COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/sec_password.jhp)
+    set_tests_properties(cli_sec_password PROPERTIES PASS_REGULAR_EXPRESSION "sec_password OK")
+    # request headers are validated (token names, line-by-line block) before a socket opens
+    add_test(NAME cli_sec_http COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/sec_http.jhp)
+    set_tests_properties(cli_sec_http PROPERTIES PASS_REGULAR_EXPRESSION "sec_http OK")
+    # session files are 0600 from creation, written through a random temp name
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/sess-test)
+    add_test(NAME cli_sec_session COMMAND jhp
+             -d session.save_path=${CMAKE_BINARY_DIR}/sess-test
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/sec_session.jhp)
+    set_tests_properties(cli_sec_session PROPERTIES PASS_REGULAR_EXPRESSION "sec_session OK")
     # the error page is built from user data: with html_errors=1 the message has
     # to come back escaped
     add_test(NAME cli_error_escape COMMAND jhp -d html_errors=1
@@ -542,22 +559,6 @@ if(JHP_BUILD_TESTS)
     # date.timezone drives strtotime(), not the host's TZ
     add_test(NAME cli_timezone COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/tz.jhp)
     set_tests_properties(cli_timezone PROPERTIES PASS_REGULAR_EXPRESSION "TZ OK")
-
-    # 0.10.1 security fixes, one case per group
-    # password_hash() is PBKDF2-HMAC-SHA256 with a random salt and a cost that
-    # verify actually replays; random_int()/random_bytes() come from the OS CSPRNG
-    add_test(NAME cli_sec_password COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/sec_password.jhp)
-    set_tests_properties(cli_sec_password PROPERTIES PASS_REGULAR_EXPRESSION "sec_password OK")
-    # session files are 0600 from creation, written through a random temp name
-    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/sess-test)
-    add_test(NAME cli_sec_session COMMAND jhp
-             -d session.save_path=${CMAKE_BINARY_DIR}/sess-test
-             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/sec_session.jhp)
-    set_tests_properties(cli_sec_session PROPERTIES
-        PASS_REGULAR_EXPRESSION "sec_session OK")
-    # the HTTP client validates header names/values/block before writing a request
-    add_test(NAME cli_sec_headers COMMAND jhp ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/sec_headers.jhp)
-    set_tests_properties(cli_sec_headers PROPERTIES PASS_REGULAR_EXPRESSION "sec_headers OK")
     if(TARGET libjhp)
         find_package(Threads)
         add_executable(embed_threads tests/embed/embed_threads.c)
@@ -607,14 +608,26 @@ if(JHP_BUILD_TESTS)
         add_test(NAME cgi_hello COMMAND jhp-cgi -f ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello.jhp)
         set_tests_properties(cgi_hello PROPERTIES
             PASS_REGULAR_EXPRESSION "Hello, JHP")
-        # 0.10.1: overwriting a response header must run the same CR/LF check,
-        # so the second value cannot inject "Set-Cookie"
-        add_test(NAME cgi_header_inject COMMAND jhp-cgi -f
-                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/sec_header_inject.jhp)
-        set_tests_properties(cgi_header_inject PROPERTIES
-            PASS_REGULAR_EXPRESSION "X-Test: ok"
-            FAIL_REGULAR_EXPRESSION "evil"
-            ENVIRONMENT "REDIRECT_STATUS=1")
+        # CRLF in a header value must be rejected even on the replace path
+        add_test(NAME cgi_header_injection
+                 COMMAND jhp-cgi -f ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/header_inject.jhp)
+        set_tests_properties(cgi_header_injection PROPERTIES
+            PASS_REGULAR_EXPRESSION "HEADER OK"
+            FAIL_REGULAR_EXPRESSION "Set-Cookie: evil")
+        # jhp.doc_root must confine Web SAPIs to the configured document root
+        file(WRITE "${CMAKE_BINARY_DIR}/bin/jhp-doc-root.ini"
+            "doc_root = \"${CMAKE_CURRENT_SOURCE_DIR}/tests/cases\"\n")
+        add_test(NAME cgi_doc_root
+                 COMMAND ${CMAKE_COMMAND} -E env "JHP_INI=${CMAKE_BINARY_DIR}/bin/jhp-doc-root.ini"
+                         $<TARGET_FILE:jhp-cgi> -f ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello.jhp)
+        set_tests_properties(cgi_doc_root PROPERTIES
+            PASS_REGULAR_EXPRESSION "403 Forbidden"
+            FAIL_REGULAR_EXPRESSION "Hello, JHP")
+        add_test(NAME cgi_doc_root_allow
+                 COMMAND ${CMAKE_COMMAND} -E env "JHP_INI=${CMAKE_BINARY_DIR}/bin/jhp-doc-root.ini"
+                         $<TARGET_FILE:jhp-cgi> -f ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/hello.jhp)
+        set_tests_properties(cgi_doc_root_allow PROPERTIES
+            PASS_REGULAR_EXPRESSION "Hello, JHP")
         if(Python3_Interpreter_FOUND)
             # a body above jhp.post_max_size is refused with 413 instead of
             # being truncated and executed

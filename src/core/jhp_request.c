@@ -183,15 +183,9 @@ int jhp_sapi_header(jhp_request *r, const char *name, const char *value)
 {
     int i;
 
-    if (!r || !name)
+    if (!r || !name || !header_text_ok(name, 1) || !header_text_ok(value ? value : "", 0))
         return 0;
     if (r->headers_sent)
-        return 0;
-    /* the same CRLF guard as jhp_request_add_header(): the replace branch below
-       copies the value straight into the existing slot, so a header sent twice
-       (header("X: ok") then header("X: a\r\nSet-Cookie: evil=1")) would smuggle
-       a second header into the response */
-    if (!header_text_ok(name, 1) || !header_text_ok(value ? value : "", 0))
         return 0;
     if (!strcasecmp(name, "Status") || !strcasecmp(name, "HTTP/1.1")) {
         /* "HTTP/1.1 404 Not Found" style, tolerated for compatibility */
@@ -209,8 +203,11 @@ int jhp_sapi_header(jhp_request *r, const char *name, const char *value)
     if (strcasecmp(name, "Set-Cookie")) {
         for (i = 0; i < r->header_count; i++) {
             if (!strcasecmp(r->headers[i].name, name)) {
+                char *v = jhp_xstrdup(value ? value : "");
+                if (!v)
+                    return 0;
                 free(r->headers[i].value);
-                r->headers[i].value = jhp_xstrdup(value ? value : "");
+                r->headers[i].value = v;
                 return 1;
             }
         }
@@ -1117,4 +1114,53 @@ void jhp_request_note_upload(jhp_request *r, const char *path)
 JSContext *jhp_request_context(jhp_request *r)
 {
     return r ? r->ctx : NULL;
+}
+
+static char *abs_normalize(const char *path)
+{
+    char *norm = jhp_path_normalize(path), *clean = NULL;
+
+    if (!norm)
+        return NULL;
+    if (jhp_path_is_abs(norm))
+        return norm;
+    {
+        char cwd[1024];
+        if (JHP_GETCWD(cwd, sizeof(cwd))) {
+            char *joined = jhp_path_join(cwd, norm);
+            if (joined) {
+                clean = jhp_path_normalize(joined);
+                free(joined);
+            }
+        }
+    }
+    free(norm);
+    return clean;
+}
+
+/* Web SAPIs refuse scripts outside jhp.doc_root; an empty root is unrestricted. */
+JHP_API int jhp_doc_root_allows(const char *path)
+{
+    const char *root = jhp_ini_get("jhp.doc_root", "");
+    char *rnorm, *pnorm;
+    size_t rlen;
+    int ok;
+
+    if (!root || !*root || !path || !*path)
+        return 1;
+    rnorm = abs_normalize(root);
+    pnorm = abs_normalize(path);
+    if (!rnorm || !pnorm) {
+        free(rnorm);
+        free(pnorm);
+        return 0;
+    }
+    rlen = strlen(rnorm);
+    while (rlen > 1 && (rnorm[rlen - 1] == '/' || rnorm[rlen - 1] == '\\'))
+        rnorm[--rlen] = '\0';
+    ok = strncmp(pnorm, rnorm, rlen) == 0 &&
+         (pnorm[rlen] == '\0' || pnorm[rlen] == '/' || pnorm[rlen] == '\\');
+    free(rnorm);
+    free(pnorm);
+    return ok;
 }

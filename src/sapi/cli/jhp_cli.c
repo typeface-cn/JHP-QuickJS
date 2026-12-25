@@ -5,7 +5,6 @@
  * jhpdbg.exe (diagnostics shell), just like php.exe / php-win.exe.
  */
 #include "jhp.h"
-#include "jhp_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -120,7 +119,6 @@ static void set_env_from_process(jhp_request *r, const char *script, int argc, c
 {
     char cwd[1024];
     char *abs = NULL;
-    const char *doc_root;
     const char *pass[] = { "PATH", "HOME", "USERPROFILE", "TEMP", "TMP",
                            "OS", "COMPUTERNAME", "USERNAME", "LANG", NULL };
     int i;
@@ -142,11 +140,6 @@ static void set_env_from_process(jhp_request *r, const char *script, int argc, c
     jhp_request_set_env(r, "JHP_SELF", argv && argv[0] ? argv[0] : "jhp");
     jhp_request_set_env(r, "REQUEST_METHOD", "CLI");
     jhp_request_set_env(r, "GATEWAY_INTERFACE", "CLI");
-    /* jhp.doc_root: the document root this script lives under.  Empty means
-       "no idea", which is what the SAPI used to report. */
-    doc_root = jhp_ini_get("jhp.doc_root", "");
-    if (doc_root && *doc_root)
-        jhp_request_set_env(r, "DOCUMENT_ROOT", doc_root);
     for (i = 0; pass[i]; i++) {
         const char *v = getenv(pass[i]);
         if (v)
@@ -184,45 +177,18 @@ static int finish_request(jhp_request *r, int rc)
 /* ------------------------------------------------------------------ */
 /* actions                                                             */
 /* ------------------------------------------------------------------ */
-static int file_exists(const char *path)
-{
-    FILE *f;
-    if (!path || !*path)
-        return 0;
-    f = fopen(path, "rb");
-    if (!f)
-        return 0;
-    fclose(f);
-    return 1;
-}
 static int run_file(const char *file, int argc, char **argv)
 {
     jhp_request *r;
     int rc;
-    char *resolved = NULL;
 
     if (!file || !*file) {
         fprintf(stderr, "jhp: no input file specified\n");
         return 1;
     }
-    /* a relative path is tried against the cwd first (the usual CLI behaviour);
-       jhp.doc_root is the documented fallback when it is not there */
-    if (!(file[0] == '/' || file[0] == '\\') && !file_exists(file)) {
-        const char *dr = jhp_ini_get("jhp.doc_root", "");
-        if (dr && *dr) {
-            char joined[2048];
-            snprintf(joined, sizeof(joined), "%s%c%s", dr, JHP_PATH_SEP, file);
-            if (file_exists(joined)) {
-                resolved = jhp_xstrdup(joined);
-                if (resolved)
-                    file = resolved;
-            }
-        }
-    }
     r = jhp_request_begin(&g_cli_sapi);
     if (!r) {
         fprintf(stderr, "jhp: unable to start request\n");
-        free(resolved);
         return 1;
     }
     set_env_from_process(r, file, argc, argv);
@@ -235,7 +201,6 @@ static int run_file(const char *file, int argc, char **argv)
             gui_report(jhp_request_error(r));
 #endif
     }
-    free(resolved);
     return finish_request(r, rc);
 }
 

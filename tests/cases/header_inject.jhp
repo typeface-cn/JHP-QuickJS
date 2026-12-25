@@ -1,0 +1,7 @@
+<?js
+var ok = header("X-Test: ok")
+      && !header("X-Test: a\r\nSet-Cookie: evil=1")
+      && !header("X-Other: a\r\nSet-Cookie: evil=1");
+header("X-Result: " + (ok ? "HEADER OK" : "HEADER FAIL"));
+echo(ok ? "HEADER OK\n" : "HEADER FAIL\n");
+?>

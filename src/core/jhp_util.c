@@ -1,5 +1,9 @@
 #include "jhp_util.h"
 
+#ifndef _GNU_SOURCE
+#  define _GNU_SOURCE
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +19,7 @@
 #else
 #  include <errno.h>
 #  include <fcntl.h>
+#  include <sys/random.h>
 #  include <sys/stat.h>
 #  include <sys/time.h>
 #  include <sys/types.h>
@@ -106,12 +111,13 @@ JHP_API int jhp_write_file(const char *path, const char *data, size_t len)
     return wrote == len ? 0 : -1;
 }
 
-/* Write "data" to "path", creating the file with "mode" bits.
+/* Same as jhp_write_file(), but the file is created with "mode" bits.
  *
- * fopen() honours the umask, so a session file written with fopen() is 0644
- * under the usual 022 until something chmods it - a window in which another
- * local user can read it.  open(..., O_CREAT, mode) plus fchmod() closes that
- * window: the file is born 0600 and any pre-existing file is narrowed too. */
+ * fopen() honours the umask, so a file written with fopen() is 0644 under the
+ * usual 022 until something chmods it - a window in which another local user
+ * can read a session file or an upload body.  open(..., O_CREAT, mode) plus
+ * fchmod() closes that window: the file is born owner-only and an existing
+ * file is narrowed too.  Any failure removes the partial file. */
 JHP_API int jhp_write_file_mode(const char *path, const char *data, size_t len, int mode)
 {
     if (!path)
@@ -138,6 +144,8 @@ JHP_API int jhp_write_file_mode(const char *path, const char *data, size_t len, 
         (void)fchmod(fd, (mode_t)mode);
         while (off < len) {
             ssize_t n = write(fd, data + off, len - off);
+            if (n < 0 && errno == EINTR)
+                continue;
             if (n <= 0) {
                 rc = -1;
                 break;
@@ -490,11 +498,13 @@ JHP_API int jhp_getpid(void)
 #endif
 }
 
+/* CSPRNG: never fall back to rand() - a failed entropy source is a hard error
+   so callers can refuse to generate session ids, salts or tokens. */
 JHP_API int jhp_random_bytes(unsigned char *buf, size_t len)
 {
-    if (!buf)
-        return -1;
     if (!len)
+        return 1;
+    if (!buf)
         return 0;
 #ifdef _WIN32
     {
@@ -502,34 +512,50 @@ JHP_API int jhp_random_bytes(unsigned char *buf, size_t len)
         while (off < len) {
             ULONG want = (ULONG)(len - off > 0x10000 ? 0x10000 : len - off);
             if (BCryptGenRandom(NULL, buf + off, want, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
-                return -1;
+                return 0;
             off += want;
         }
+        return 1;
     }
 #else
     {
-        int fd = open("/dev/urandom", O_RDONLY);
+        int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
         size_t got = 0;
-        int saved;
-        if (fd < 0)
-            return -1;
+        if (fd >= 0) {
+            while (got < len) {
+                ssize_t n = read(fd, buf + got, len - got);
+                if (n < 0) {
+                    if (errno == EINTR)
+                        continue;
+                    break;
+                }
+                if (n == 0)
+                    break;
+                got += (size_t)n;
+            }
+            close(fd);
+            if (got == len)
+                return 1;
+        }
+#if defined(__linux__)
+        got = 0;
         while (got < len) {
-            ssize_t n = read(fd, buf + got, len - got);
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n <= 0)
+            ssize_t n = getrandom(buf + got, len - got, 0);
+            if (n < 0) {
+                if (errno == EINTR)
+                    continue;
+                break;
+            }
+            if (n == 0)
                 break;
             got += (size_t)n;
         }
-        saved = errno;
-        close(fd);
-        if (got != len) {
-            errno = saved;
-            return -1;
-        }
-    }
+        if (got == len)
+            return 1;
 #endif
+    }
     return 0;
+#endif
 }
 
 int jhp_utf8_decode(const char *s, size_t len, uint32_t *cp)

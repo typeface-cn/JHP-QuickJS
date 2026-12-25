@@ -1,11 +1,12 @@
 <?js
-/* 0.10.1: a session file is created owner-only from its first byte (write a
-   0600 temp file, then rename over the target), never 0644 by umask, and the
-   temp name never collides between concurrent writers. */
+/* 0.10.2: a session file is created owner-only from its first byte (J.writeFile
+   with mode 0600, then rename), never 0644 by umask, the temp name never
+   collides between concurrent writers, and session ids are validated. */
 var ok = true;
 
 session_start();
 var id = session_id();
+ok = ok && /^[0-9a-f]{32}$/.test(id);
 $_SESSION['secret'] = 'value-42';
 $_SESSION['n'] = 7;
 ok = ok && session_write_close() === true;
@@ -13,32 +14,32 @@ ok = ok && session_write_close() === true;
 var dir = ini_get('session.save_path');
 var f = (dir.charAt(dir.length - 1) === '/' ? dir : dir + '/') + 'jhp-sess-' + id;
 
-/* 0600 and readable content */
-var mode = fileperms(f) & 0777;
 ok = ok && file_exists(f);
-ok = ok && (mode === 384 || mode === 0);       /* 0600; 0 = platform has no modes */
+ok = ok && (fileperms(f) & 0777) === 384;            /* 0600 */
 var raw = file_get_contents(f);
 ok = ok && raw.indexOf('"secret":"value-42"') >= 0;
 
-/* no temp file is left behind, and the mode survived the rename */
-var left = 0;
-var list = scandir(dir);
+/* no temp file is left behind */
+var left = 0, list = scandir(dir);
 for (var i = 0; i < list.length; i++)
     if (String(list[i]).indexOf('.tmp') >= 0) left++;
 ok = ok && left === 0;
 
-/* a second request with the same id (the cookie) reads the data back */
+/* a second request with the same cookie id reads the data back */
 $_COOKIE[ini_get('session.name') || 'JHPSESSID'] = id;
 var again = session_start();
 ok = ok && again === true && $_SESSION['secret'] === 'value-42' && $_SESSION['n'] === 7;
 $_SESSION['secret'] = 'changed';
 session_write_close();
 ok = ok && file_get_contents(f).indexOf('"secret":"changed"') >= 0;
-ok = ok && (fileperms(f) & 0777) === mode;     /* still 0600 after the rewrite */
+ok = ok && (fileperms(f) & 0777) === 384;            /* still 0600 after rewrite */
 
 /* an id that is not 16..64 alphanumerics is refused, not used as a path */
+var threw = false;
+try { session_id('../../etc/passwd'); } catch (e) { threw = e instanceof RangeError; }
+ok = ok && threw;
 $_COOKIE[ini_get('session.name') || 'JHPSESSID'] = '../../etc/passwd';
-
 ok = ok && session_id() !== '../../etc/passwd';
 
 echo(ok ? "sec_session OK" : "sec_session FAIL");
+?>

@@ -9,6 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#ifndef _WIN32
+#  include <sys/stat.h>        /* chmod() for owner-only upload temp files */
+#  include <fcntl.h>
+#  include <unistd.h>
+#  include <errno.h>
+#endif
 
 static jhp_request *req_of(JSContext *ctx)
 {
@@ -116,8 +122,9 @@ static char *save_upload(jhp_request *r, const char *data, size_t len, const cha
     unsigned char raw[8];
     static const char digits[] = "0123456789abcdef";
 
-    if (jhp_random_bytes(raw, sizeof(raw)) != 0)
-        return NULL;                 /* no entropy -> no temp name */
+    (void)orig_name;
+    if (!jhp_random_bytes(raw, sizeof(raw)))
+        return NULL;
     for (i = 0; i < 8; i++) {
         rnd[i * 2] = digits[raw[i] >> 4];
         rnd[i * 2 + 1] = digits[raw[i] & 15];
@@ -128,11 +135,35 @@ static char *save_upload(jhp_request *r, const char *data, size_t len, const cha
                  ? JHP_PATH_SEP_STR
                  : "",
              rnd);
-    (void)orig_name;
-    /* an upload body is user data: create it owner-only, not "fopen then
-       chmod" (which leaves a readable window under a 022 umask) */
-    if (jhp_write_file_mode(name, data, len, 0600) != 0)
+#ifndef _WIN32
+    /* create owner-only from the start: fopen() + chmod() leaves a window
+       where the uploaded body is world-readable */
+    {
+        int fd = open(name, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        size_t off = 0;
+        if (fd < 0)
+            return NULL;
+        while (off < len) {
+            ssize_t w = write(fd, data + off, len - off);
+            if (w < 0) {
+                if (errno == EINTR)
+                    continue;
+                break;
+            }
+            if (w == 0)
+                break;
+            off += (size_t)w;
+        }
+        if (close(fd) != 0 || off != len) {
+            unlink(name);
+            return NULL;
+        }
+    }
+#else
+    if (jhp_write_file(name, data, len) != 0)
         return NULL;
+    (void)chmod(name, 0600);
+#endif
     jhp_request_note_upload(r, name);
     return jhp_xstrdup(name);
 }

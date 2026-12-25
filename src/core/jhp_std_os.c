@@ -143,10 +143,9 @@ static JSValue js_setenv(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     return JS_TRUE;
 }
 
-/* randomHex(n) -> 2n hex chars, no length cap (a 256-byte stack buffer used to
-   truncate longer requests silently).  Returns null if the OS CSPRNG fails:
-   a caller that gets null knows it has no entropy, instead of silently getting
-   bytes from an unseeded rand(). */
+/* randomHex(n) -> 2n hex chars, full 8 bits of entropy per byte.
+   The buffer is allocated: a fixed 256-byte one silently truncated anything
+   longer, which is a nasty surprise for a function whose whole job is entropy. */
 static JSValue js_random_hex(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     int32_t n = 16;
@@ -162,7 +161,7 @@ static JSValue js_random_hex(JSContext *ctx, JSValueConst this_val, int argc, JS
     if (n < 0)
         n = 0;
     if (n > (1 << 20))
-        n = 1 << 20;                /* 1 MiB of entropy is never a real request */
+        n = 1 << 20;
     if (n == 0)
         return JS_NewString(ctx, "");
     buf = (unsigned char *)malloc((size_t)n);
@@ -172,11 +171,10 @@ static JSValue js_random_hex(JSContext *ctx, JSValueConst this_val, int argc, JS
         free(hex);
         return JS_ThrowOutOfMemory(ctx);
     }
-    if (jhp_random_bytes(buf, (size_t)n) != 0) {
+    if (!jhp_random_bytes(buf, (size_t)n)) {
         free(buf);
         free(hex);
-        JS_ThrowInternalError(ctx, "jhp: no OS random source available");
-        return JS_EXCEPTION;
+        return JS_ThrowInternalError(ctx, "CSPRNG unavailable");
     }
     for (i = 0; i < n; i++) {
         hex[i * 2] = digits[buf[i] >> 4];
@@ -186,38 +184,6 @@ static JSValue js_random_hex(JSContext *ctx, JSValueConst this_val, int argc, JS
     free(buf);
     r = JS_NewStringLen(ctx, hex, (size_t)n * 2);
     free(hex);
-    return r;
-}
-
-/* randomBytes(n) -> Uint8Array(n) of raw CSPRNG bytes.
-   A JS string cannot carry arbitrary bytes (it is UTF-8 on the way out, so
-   0x80..0xff would turn into 2-3 bytes and strlen() would lie), which is why
-   random_bytes() hands back a typed array instead of a string. */
-static JSValue js_random_bytes(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
-{
-    int32_t n = 16;
-    unsigned char *buf;
-    JSValue r;
-
-    (void)this_val;
-    if (argc >= 1)
-        JS_ToInt32(ctx, &n, argv[0]);
-    if (n < 0)
-        n = 0;
-    if (n > (1 << 20))
-        n = 1 << 20;
-    if (n == 0)
-        return JS_NewUint8ArrayCopy(ctx, (const uint8_t *)"", 0);
-    buf = (unsigned char *)malloc((size_t)n);
-    if (!buf)
-        return JS_ThrowOutOfMemory(ctx);
-    if (jhp_random_bytes(buf, (size_t)n) != 0) {
-        free(buf);
-        JS_ThrowInternalError(ctx, "jhp: no OS random source available");
-        return JS_EXCEPTION;
-    }
-    r = JS_NewUint8ArrayCopy(ctx, buf, (size_t)n);
-    free(buf);
     return r;
 }
 
@@ -240,7 +206,6 @@ int jhp_install_os(JSContext *ctx)
     JS_SetPropertyStr(ctx, o, "getenv", JS_NewCFunction(ctx, js_getenv, "getenv", 1));
     JS_SetPropertyStr(ctx, o, "setenv", JS_NewCFunction(ctx, js_setenv, "setenv", 2));
     JS_SetPropertyStr(ctx, o, "randomHex", JS_NewCFunction(ctx, js_random_hex, "randomHex", 1));
-    JS_SetPropertyStr(ctx, o, "randomBytes", JS_NewCFunction(ctx, js_random_bytes, "randomBytes", 1));
     JS_SetPropertyStr(ctx, o, "tempDir", JS_NewCFunction(ctx, js_temp_dir, "tempDir", 0));
     JS_FreeValue(ctx, o);
     JS_FreeValue(ctx, global);

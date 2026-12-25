@@ -1,0 +1,20 @@
+<?js
+$h = password_hash("correct horse", PASSWORD_DEFAULT, {cost:2000});
+if (!/^\$jhp2\$pbkdf2-sha256\$2000\$[0-9a-f]{32}\$[0-9a-f]{64}$/.test($h)) throw new Error("hash format");
+if (!password_verify("correct horse", $h)) throw new Error("verify failed");
+if (password_verify("wrong horse", $h)) throw new Error("false positive");
+if (__jhp.pbkdf2HmacSha256("password", "salt", 1, 32) !==
+    "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+    throw new Error("pbkdf2 vector");
+for (var i = 0; i < 20; i++) {
+    var v = random_int(7, 13);
+    if (v < 7 || v > 13) throw new Error("random_int range");
+}
+if (strlen(random_bytes(300)) !== 300) throw new Error("random_bytes length");
+if (!/^[\x21-\x7e]+$/.test(random_bytes(64))) throw new Error("random_bytes ascii");
+if (hex2bin("ff") !== false) throw new Error("hex2bin invalid");
+if (hex2bin("e4b8ad") !== "中") throw new Error("hex2bin utf8");
+try { session_id("../evil"); throw new Error("session_id accepted bad id"); }
+catch (e) { if (!(e instanceof RangeError)) throw e; }
+echo("SECURITY OK\n");
+?>

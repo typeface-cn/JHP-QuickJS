@@ -495,7 +495,12 @@ static int handle_connection(sock_t fd)
                 }
             }
             rc = 0;
-            if (file && *file) {
+            if (file && *file && !jhp_doc_root_allows(file)) {
+                ctx_status(&x, 403);
+                ctx_header(&x, "Content-Type", "text/plain");
+                ctx_write(&x, "Script outside jhp.doc_root\n", 28);
+                rc = 1;
+            } else if (file && *file) {
                 rc = jhp_request_execute(r, file);
             } else {
                 ctx_header(&x, "Content-Type", "text/plain");
